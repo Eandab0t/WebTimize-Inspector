@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { requestSafe, UrlPolicy } from "../core/url-policy.js";
 
 // Compressor declares `text/javascript`; servers may answer with the equally valid
@@ -12,7 +13,9 @@ function mimeEssence(value) {
 
 function typeMatches(expected, actual) {
   const want = mimeEssence(expected);
-  if (!want) return null;
+  // Fail closed: the entry guard already rejects an empty type, and a null here would mean a row
+  // that never checked its MIME yet was not counted as a failure.
+  if (!want) return false;
   const got = mimeEssence(actual);
   return got === want || (want === "text/javascript" && JS_TYPES.has(got));
 }
@@ -50,6 +53,23 @@ function failureResult(asset, url, error) {
   };
 }
 
+// Servers compress text assets, either because the request advertised gzip/br (requestSafe sends
+// `accept-encoding: gzip, deflate, br`) or on their own initiative. The manifest digest is over the
+// file's bytes, so the digest is computed from the decoded body: hashing the transfer representation
+// reported a correctly deployed CSS or JS asset as a hash mismatch. The response header, not our
+// request, decides the decoding, so a host that compresses anyway is handled the same way. An
+// encoding we cannot decode fails closed - comparing encoded bytes would be a guess either way.
+// `contentEncoding` stays the header value, so a decoded response is never reported as identity.
+function decodeBody(body, headerValue, maxBytes) {
+  const encoding = String(headerValue || "").trim().toLowerCase();
+  if (encoding === "" || encoding === "identity") return body;
+  const options = { maxOutputLength: maxBytes };
+  if (encoding === "gzip" || encoding === "x-gzip") return gunzipSync(body, options);
+  if (encoding === "deflate") return inflateSync(body, options);
+  if (encoding === "br") return brotliDecompressSync(body, options);
+  throw new Error(`unsupported content-encoding "${encoding}": cannot verify the digest`);
+}
+
 export async function verifyManifest(manifestPath, baseUrl, {
   allowPrivate = false,
   timeoutMs = 15_000,
@@ -68,6 +88,20 @@ export async function verifyManifest(manifestPath, baseUrl, {
       results.push(failureResult(asset, null, 'invalid manifest entry: "final" must be a plain relative path'));
       continue;
     }
+    // A digest that is absent, empty or not 64 lowercase hex characters cannot prove the bytes,
+    // so it is an invalid entry rather than an unverified pass: `hashMatch: null` used to read as
+    // success because the failure count only counts `hashMatch === false`.
+    const expectedHash = asset.sha256;
+    if (typeof expectedHash !== "string" || !/^[0-9a-f]{64}$/.test(expectedHash)) {
+      results.push(failureResult(asset, null, 'invalid manifest entry: "sha256" must be a 64-character lowercase hex digest'));
+      continue;
+    }
+    // `type` is part of schema version 1, so an entry without it cannot have its MIME checked, and
+    // the failure count only counts `typeMatch === false`, so it has to be an invalid entry.
+    if (typeof asset.type !== "string" || mimeEssence(asset.type) === "") {
+      results.push(failureResult(asset, null, 'invalid manifest entry: "type" must be a MIME type string'));
+      continue;
+    }
     // `final` is a file path, not a URL: `%`, `#` and `?` in a name belong to the filename
     // (Compressor emits such names), so encode them rather than let a server decode a `%XX` into
     // a different name or the URL parser read a fragment/query.
@@ -75,8 +109,23 @@ export async function verifyManifest(manifestPath, baseUrl, {
     const url = new URL(urlPath, base).href;
     try {
       const response = await requestSafe(url, { policy, timeoutMs, maxBytes });
-      const expectedHash = String(asset.sha256 || "").toLowerCase();
-      const actualHash = createHash("sha256").update(response.body).digest("hex");
+      const contentEncoding = response.headers["content-encoding"] || null;
+      let decoded;
+      try {
+        decoded = decodeBody(response.body, contentEncoding, maxBytes);
+      } catch (error) {
+        // The response arrived; only the decoding failed. No digest verdict is invented, but the row
+        // keeps the status, size and encoding that were actually sent, so it cannot read as a request
+        // that never got a response.
+        results.push({
+          ...failureResult(asset, url, error.message),
+          status: response.status,
+          bytes: response.bytes,
+          contentEncoding
+        });
+        continue;
+      }
+      const actualHash = createHash("sha256").update(decoded).digest("hex");
       const contentType = String(response.headers["content-type"] || "").toLowerCase();
       results.push({
         original: asset.original,
@@ -84,13 +133,13 @@ export async function verifyManifest(manifestPath, baseUrl, {
         url,
         status: response.status,
         bytes: response.bytes,
-        hashExpected: expectedHash || null,
+        hashExpected: expectedHash,
         hashActual: actualHash,
-        hashMatch: expectedHash ? actualHash === expectedHash : null,
-        typeExpected: asset.type || null,
+        hashMatch: actualHash === expectedHash,
+        typeExpected: asset.type,
         typeActual: contentType || null,
         typeMatch: typeMatches(asset.type, contentType),
-        contentEncoding: response.headers["content-encoding"] || null,
+        contentEncoding,
         cacheControl: response.headers["cache-control"] || null,
         error: null
       });

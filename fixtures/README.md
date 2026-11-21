@@ -20,11 +20,25 @@ A dependency-free HTTP server with deliberate defects:
 | `/slow` | Timeout fixture |
 | `/huge` | Response-size fixture |
 | `/ssrf.html` | Browser image/fetch probes to a metadata address |
+| `/ssrf-multi.html` | Two image probes to distinct metadata paths; both must be blocked |
+| `/throws-multi.html` | Two scripts that each throw a distinct uncaught exception |
 
 ## `local-site/`
 
 A clean static directory used to test the explicit local-project scan and the dashboard's temporary
 static server. It has no known defects beyond local HTTP/header limitations.
+
+## `local-assets/`
+
+A clean static build tree used to test local-directory scan fidelity: `styles.css`, a 12 KiB
+`big.js` that is deliberately served without compression, a module script, `data.json`, `feed.xml`,
+`notes.txt`, `bundle.js.map`, `site.webmanifest`, `module.wasm`, and `font.woff2`, `image.avif` with
+`clip.mp4`.
+The binary files are deterministic placeholder bytes, not decodable fonts or images: they pin the
+served MIME type and the compression rule, and the page only fetches them, never renders them.
+`mislabelled.html` is the page the MIME audit test scans while a test host serves its assets with
+deliberately wrong types. `failing.html` references two missing scripts, so the same-type failure
+case has a page to scan.
 
 ## Rules
 
@@ -50,3 +64,35 @@ The manifest is data only: Inspector reads it and fetches the listed files from 
 no Python is needed to run the test. Do not edit it by hand - regenerate with the command above and
 keep the manifest and the files together. On Windows checkouts `core.autocrlf` can rewrite the manifest's line endings; the hashed
 assets are single-line files, so the sha256 values it records still match the bytes served.
+
+## `compressor-0.3.0-webp/`
+
+A real `--webp` build from the same producer (WebTimize Compressor 0.3.0), committed so the
+converted-image shape is pinned by an artifact instead of a hand-written manifest. `--webp` replaces
+the source image (there is no `<picture>` fallback), so the converted entry's `original` is the
+`img/hero.webp` name and the input `img/hero.png` does not appear at all. Generated on 2026-11-21 on
+Windows with Python 3.11.9 and Pillow 13.0.0:
+
+    python -m webtim.cli <site> -o <site>/out --webp --hash --manifest manifest.json
+
+The input site was `index.html` (with `<img src="img/hero.png">`), `css/app.css`, `js/main.js` and a
+600x400 smooth-gradient PNG. Only the files the manifest lists are committed, because those are the
+only files Inspector fetches: `manifest.json` (stored-blob sha256
+`f82daa5dea87de360bdea0a5182ae4aa4ea91001706b6bfcb22ae2365a9bc89f`), `css/app.480ca97a.css`,
+`img/hero.5f5a7a92.webp` and `js/main.18f12ee4.js` - each file's digest is the `sha256` its manifest
+entry records. Do not edit these by hand; regenerate with the command above and keep the manifest and
+the files together.
+
+## `compressor-0.3.0-assets/`
+
+A build emitted by the same producer's real CLI export path, committed so Inspector's manifest reader
+is exercised against producer output for a `font/woff2` and an `image/avif` entry, types the older
+fixtures do not carry. Generated on 2026-11-21 on Windows with Python 3.11.9 and Pillow 13.0.0:
+
+    python -m webtim.cli <site> -o <site>/out --hash --manifest manifest.json
+
+The input site was `index.html` (linking `css/app.css`, `img/logo.png` and `js/main.js`), a stylesheet
+referencing `font/brand.woff2` and `img/photo.avif`, a 1x1 PNG and placeholder WOFF2/AVIF bytes.
+Only `manifest.json` and the five files it lists are committed, because those are the only files
+Inspector fetches. Do not edit these by hand; regenerate with the command above and keep the
+manifest and the files together.

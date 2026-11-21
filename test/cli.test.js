@@ -142,6 +142,24 @@ test("CLI verify checks a real served manifest", async () => {
   assert.match(result.stdout, /0 failure/);
 });
 
+test("CLI verify takes the committed Compressor manifest's raw paths to the served files", async () => {
+  const fixtureRoot = path.join(root, "fixtures", "compressor-0.3.0");
+  const fixtureServer = await createStaticServer(fixtureRoot);
+  try {
+    // A real producer artifact: final stays a raw filesystem path, space, percent sign, hash and
+    // non-ASCII included. The URL spelling belongs to the request Inspector builds, so this has
+    // to pass without editing the manifest.
+    const result = await run([
+      "verify", path.join(fixtureRoot, "manifest.json"), fixtureServer.url, "--allow-private"
+    ]);
+    assert.ok(result.stdout.includes("Verified 7/7 assets; 0 failure(s)."), result.stdout);
+    assert.ok(!result.stdout.includes("FAIL"), result.stdout);
+  } finally {
+    fixtureServer.server.closeAllConnections();  // fetch keeps sockets alive; do not wait 4s
+    await fixtureServer.close();
+  }
+});
+
 test("CLI verify refuses manifest entries that would select another origin or escape the root", async () => {
   const fsExtra = await import("node:fs");
   const crypto = await import("node:crypto");

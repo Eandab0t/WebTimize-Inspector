@@ -1,0 +1,52 @@
+{
+  "assets": [
+    {
+      "final": "css/app.c94d09f8.css",
+      "hashed": true,
+      "original": "css/app.css",
+      "reason": null,
+      "sha256": "c94d09f8a860d73c5be122f8c5dedb629e860c12a074b5eb75914230137c913f",
+      "type": "text/css"
+    },
+    {
+      "final": "font/brand.d49dbdf6.woff2",
+      "hashed": true,
+      "original": "font/brand.woff2",
+      "reason": null,
+      "sha256": "d49dbdf65e301677966a7c1c6e9fd80d32957366807b57dfc195fe5ae776fe55",
+      "type": "font/woff2"
+    },
+    {
+      "final": "img/logo.431ced69.png",
+      "hashed": true,
+      "original": "img/logo.png",
+      "reason": null,
+      "sha256": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+      "type": "image/png"
+    },
+    {
+      "final": "img/photo.3726a044.avif",
+      "hashed": true,
+      "original": "img/photo.avif",
+      "reason": null,
+      "sha256": "3726a044438de5399e1d492b4b708c0e66bfe1e337368c8e8d08159733a2f203",
+      "type": "image/avif"
+    },
+    {
+      "final": "js/main.f33cc15f.js",
+      "hashed": true,
+      "original": "js/main.js",
+      "reason": null,
+      "sha256": "f33cc15f748ba9747322abdc01127af675d50847b65fc2c9130d92cc064b62b2",
+      "type": "text/javascript"
+    }
+  ],
+  "dry_run": false,
+  "hash_algorithm": "sha256",
+  "hash_length": 8,
+  "schema_version": 1,
+  "tool": {
+    "name": "webtim",
+    "version": "0.3.0"
+  }
+}
