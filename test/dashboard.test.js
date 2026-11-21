@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import { startDashboard } from "../src/ui/dashboard.js";
@@ -145,6 +146,71 @@ test("dashboard cancellation stops a running crawl and saves a partial report", 
     assert.equal(body.job.status, "cancelled");
     assert.equal(body.report.status, "partial");
     assert.equal(body.report.crawl.cancelled, true);
+  } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+  }
+});
+function sendWithHost(port, host, { path = "/", method = "GET", headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { host: "127.0.0.1", port, path, method, headers: { host, ...headers } },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () => resolve({
+          status: response.statusCode,
+          text: Buffer.concat(chunks).toString("utf8")
+        }));
+      }
+    );
+    request.on("error", reject);
+    if (body !== undefined) request.write(body);
+    request.end();
+  });
+}
+
+test("dashboard refuses DNS-rebinding Host headers and keeps every loopback literal working", async () => {
+  const dashboard = await startDashboard({ port: 0 });
+  const { port, token } = dashboard;
+  const tokenHeader = { "x-inspector-token": token };
+  try {
+    // Rebinding shape: the attacking page's Origin equals the non-loopback Host it chose.
+    const reboundPage = await sendWithHost(port, `evil.com:${port}`, {
+      headers: { origin: `http://evil.com:${port}` }
+    });
+    assert.equal(reboundPage.status, 403);
+    assert.doesNotMatch(reboundPage.text, /data-token=/);
+
+    const reboundRead = await sendWithHost(port, `evil.com:${port}`, {
+      path: "/api/health",
+      headers: { ...tokenHeader }
+    });
+    assert.equal(reboundRead.status, 403);
+
+    // The token is a second control, so a rebound origin that somehow learned it still fails.
+    const reboundMutation = await sendWithHost(port, `evil.com:${port}`, {
+      path: "/api/scan",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: `http://evil.com:${port}`,
+        ...tokenHeader
+      },
+      body: JSON.stringify({ url: "https://example.com" })
+    });
+    assert.equal(reboundMutation.status, 403);
+
+    const wrongPort = await sendWithHost(port, "127.0.0.1:1");
+    assert.equal(wrongPort.status, 403);
+
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
+      const page = await sendWithHost(port, host);
+      assert.equal(page.status, 200, host);
+      assert.match(page.text, /data-token=/, host);
+      const health = await sendWithHost(port, host, { path: "/api/health", headers: tokenHeader });
+      assert.equal(health.status, 200, host);
+      assert.equal(JSON.parse(health.text).ok, true, host);
+    }
   } finally {
     await new Promise((resolve) => dashboard.server.close(resolve));
   }

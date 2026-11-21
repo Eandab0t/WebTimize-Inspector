@@ -208,7 +208,13 @@ async function main(argv = process.argv.slice(2)) {
     if (command === "dashboard") {
       const { startDashboard } = await import("./ui/dashboard.js");
       const { flags } = parse(argv.slice(1));
-      const dashboard = await startDashboard({ port: Number(flags.port) || 4173 });
+      // `Number(flags.port) || 4173` bound the default port for a mistyped --port, so invalid
+      // input looked like success on a port the user never asked for.
+      const rawPort = flags.port ?? "4173";
+      if (!/^\d+$/.test(rawPort) || Number(rawPort) > 65535) {
+        throw new Error(`--port must be a whole number between 0 and 65535, received "${rawPort}"`);
+      }
+      const dashboard = await startDashboard({ port: Number(rawPort) });
       await new Promise((resolve) => dashboard.server.once("close", resolve));
       return 0;
     }

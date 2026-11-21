@@ -192,4 +192,16 @@ test("invalid input exits 2 rather than inventing a report", async () => {
     () => run(["scan", "http://127.0.0.1:1/", "--quiet"]),
     (error) => error.code === 2
   );
+  // A mistyped --port must fail instead of binding the default port and serving there.
+  for (const bad of ["abc", "99999", "-1"]) {
+    await assert.rejects(
+      () => run(["dashboard", "--port", bad]),
+      (error) => {
+        assert.equal(error.code, 2, bad);
+        assert.match(error.stderr, /--port must be a whole number between 0 and 65535/, bad);
+        assert.doesNotMatch(error.stderr, /Loopback only/, bad);
+        return true;
+      }
+    );
+  }
 });

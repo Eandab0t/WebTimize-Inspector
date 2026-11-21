@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { runScan } from "../core/scanner.js";
 import { crawlSite } from "../crawl/crawl.js";
-import { renderHtml, compareReports, renderComparisonHtml } from "../report/report.js";
+import { renderHtml, compareReports } from "../report/report.js";
 import { createStaticServer } from "../core/local-server.js";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -40,6 +40,21 @@ function sendText(response, status, value, contentType = "text/plain; charset=ut
   securityHeaders(response, contentType);
   response.writeHead(status);
   response.end(value);
+}
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+let boundPort = null;
+
+// A rebound page sends its own hostname as Host, so Host cannot be part of the
+// trust anchor. Only a loopback literal on the real listening port may reach
+// any route, which also keeps the token-bearing page off the wire.
+function loopbackHost(request) {
+  const host = request.headers.host;
+  if (!host) return false;
+  const match = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(host);
+  if (!match || !LOOPBACK_HOSTS.has(match[1].toLowerCase())) return false;
+  if (match[2] === String(boundPort)) return true;
+  return match[2] === undefined && boundPort === 80;
 }
 
 function sameOrigin(request) {
@@ -173,6 +188,10 @@ export async function startDashboard({ port = 4173 } = {}) {
     const requestUrl = new URL(request.url, "http://127.0.0.1");
     const pathname = requestUrl.pathname;
     try {
+      if (!loopbackHost(request)) {
+        sendJson(response, 403, { error: "loopback host required" });
+        return;
+      }
       if (request.method === "GET" && pathname === "/") {
         sendText(response, 200, HTML, "text/html; charset=utf-8");
         return;
@@ -305,6 +324,7 @@ export async function startDashboard({ port = 4173 } = {}) {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
       const address = server.address();
+      boundPort = address.port;
       console.log(`WebTimize Inspector dashboard: http://127.0.0.1:${address.port}`);
       console.log("Loopback only. Press Ctrl+C to stop.");
       resolve({ server, url: `http://127.0.0.1:${address.port}`, port: address.port, token: TOKEN });
