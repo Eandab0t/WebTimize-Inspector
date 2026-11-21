@@ -160,6 +160,72 @@ test("CLI verify takes the committed Compressor manifest's raw paths to the serv
   }
 });
 
+test("CLI verify reports every entry of the committed unhashed AVIF export", async () => {
+  const fixtureRoot = path.join(root, "fixtures", "compressor-0.3.0-avif-unhashed");
+  const manifest = path.join(fixtureRoot, "manifest.json");
+  const json = path.join(temp, "verify-avif.json");
+  const fixtureServer = await createStaticServer(fixtureRoot);
+  try {
+    const result = await runCapturingExit([
+      "verify", manifest, fixtureServer.url, "--allow-private", "--json", json
+    ]);
+    assert.equal(result.code, 0, result.stdout || result.stderr);
+    assert.equal(result.stdout, "Verified 3/3 assets; 0 failure(s).\n");
+    assert.doesNotMatch(result.stdout, /FAIL/);
+    assert.equal(result.stderr, "");
+    const report = JSON.parse(await fs.readFile(json, "utf8"));
+    assert.deepEqual(report.summary, { total: 3, failures: 0 });
+    // The kept fallback and the additive alternate share one stem: neither may be dropped from
+    // the summary, and every entry's digest must have been compared and matched.
+    assert.deepEqual(
+      report.assets.map((asset) => asset.final),
+      ["css/app.css", "img/photo.avif", "img/photo.png"]
+    );
+    for (const asset of report.assets) {
+      assert.equal(asset.status, 200, asset.final);
+      assert.equal(asset.hashMatch, true, asset.final);
+      assert.equal(asset.typeMatch, true, asset.final);
+    }
+  } finally {
+    fixtureServer.server.closeAllConnections();
+    await fixtureServer.close();
+  }
+});
+
+test("CLI verify exits non-zero and names the entry whose shipped bytes changed", async () => {
+  const fixtureRoot = path.join(root, "fixtures", "compressor-0.3.0-avif-unhashed");
+  const manifest = path.join(fixtureRoot, "manifest.json");
+  // The mismatch is built in a temp copy outside the repo; the committed fixture is never edited.
+  const deployed = path.join(temp, "avif-deployed");
+  await fs.rm(deployed, { recursive: true, force: true });
+  await fs.cp(fixtureRoot, deployed, { recursive: true });
+  await fs.appendFile(path.join(deployed, "img/photo.avif"), Buffer.from([0]));
+  const json = path.join(temp, "verify-avif-mismatch.json");
+  const fixtureServer = await createStaticServer(deployed);
+  try {
+    const result = await runCapturingExit([
+      "verify", manifest, fixtureServer.url, "--allow-private", "--json", json
+    ]);
+    assert.equal(result.code, 3, "a digest mismatch is a counted failure, not success");
+    assert.match(result.stdout, /^Verified 2\/3 assets; 1 failure\(s\)\./);
+    assert.match(result.stdout, /FAIL img\/photo\.avif: status 200, hashMatch=false/);
+    assert.doesNotMatch(result.stdout, /FAIL (css\/app\.css|img\/photo\.png)/);
+    const report = JSON.parse(await fs.readFile(json, "utf8"));
+    assert.deepEqual(report.summary, { total: 3, failures: 1 });
+    const byFinal = new Map(report.assets.map((asset) => [asset.final, asset]));
+    assert.equal(byFinal.get("img/photo.avif").hashMatch, false);
+    assert.notEqual(byFinal.get("img/photo.avif").hashExpected, byFinal.get("img/photo.avif").hashActual);
+    // The other two entries still verify, so the failure cannot come from a blanket rejection.
+    for (const name of ["css/app.css", "img/photo.png"]) {
+      assert.equal(byFinal.get(name).hashMatch, true, name);
+      assert.equal(byFinal.get(name).typeMatch, true, name);
+    }
+  } finally {
+    fixtureServer.server.closeAllConnections();
+    await fixtureServer.close();
+  }
+});
+
 test("CLI verify refuses manifest entries that would select another origin or escape the root", async () => {
   const fsExtra = await import("node:fs");
   const crypto = await import("node:crypto");
