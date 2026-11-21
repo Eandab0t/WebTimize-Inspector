@@ -193,7 +193,9 @@ Absence is not independent proof that a fix worked. Re-run the scan and verify t
 
 - `schemaVersion` increments on a breaking shape change.
 - Tool and axe versions are recorded with findings where applicable.
-- Unknown manifest schema versions are rejected rather than guessed.
+- Unknown manifest schema versions, and a digest declaration `verify` cannot compute
+  (`hash_algorithm` other than `sha256`, `hash_length` outside 1–64), are rejected rather than
+  guessed.
 - A manifest asset whose `final` is an absolute URL, protocol-relative, or contains `..`, a
   backslash, or a percent-encoded dot segment (`%2E%2E/`, `%2e%2e%2f` — the URL parser normalises
   one and a server may decode the other) is reported as a manifest error and never requested: the

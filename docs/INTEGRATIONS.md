@@ -43,12 +43,24 @@ node bin/inspector.js verify dist-assets.json http://127.0.0.1:8080/ --allow-pri
 ### Checks
 
 - manifest schema/version and asset array;
+- the declared digest contract: `hash_algorithm`, when present, must be `"sha256"`, and
+  `hash_length`, when present, must be an integer from 1 to 64 (a possible sha256 hex-prefix width).
+  Both fields are optional and Compressor emits `"sha256"` and `8`; anything else is an unsupported
+  manifest, because `verify` only computes sha256 and compares full 64-character lowercase hex
+  digests;
+- each asset's `sha256` as exactly 64 lowercase hex characters — a missing, shorter, longer or
+  non-hex digest makes that asset a failure row rather than refusing the manifest;
 - final URL resolution against the base URL;
 - HTTP status;
 - served SHA-256 versus the manifest hash;
 - expected MIME type versus served Content-Type;
 - Content-Encoding and Cache-Control as observations;
-- per-asset failure output and a non-zero exit on failure.
+- per-asset failure output; exit `3` when any asset fails and `0` when all of them verify.
+
+A manifest is refused before Inspector parses or resolves the base URL, so an unsupported one
+produces no DNS lookup and no request: the CLI prints `unsupported manifest: …` on stderr and exits
+`2`. That same exit `2` covers unparsable JSON, a non-object root, a `schema_version` other than `1`
+and a missing `assets` array. `verifyManifest` in `src/report/compressor.js` is the enforcing code.
 
 ### Non-goals and limits
 
@@ -94,7 +106,7 @@ verified findings, but the user must review and run it.
 | Contract | Version | Behavior on mismatch |
 | --- | ---: | --- |
 | Inspector report | 1 | Single-page and site (`crawl`) reports share schema version 1; `crawl` is additive. Comparison handles both; unknown future fields are ignored |
-| Compressor manifest | 1 | `verify` rejects unknown/missing schemas instead of guessing |
+| Compressor manifest | 1 | `verify` rejects unknown/missing schemas and a digest declaration it cannot compute (`hash_algorithm` other than `sha256`, `hash_length` outside 1–64) instead of guessing |
 | Finding rule ids | tool-defined | Report comparison fingerprints the rule + category + element + title; origin is excluded so a local port or host move does not make every finding look new |
 | Live profile | existing Live schema, unmodified | Future integration must validate it through a documented adapter |
 
