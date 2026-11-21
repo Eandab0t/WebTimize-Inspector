@@ -90,6 +90,18 @@ export async function verifyManifest(manifestPath, baseUrl, {
       || manifest.schema_version !== 1 || !Array.isArray(manifest.assets)) {
     throw new Error("unsupported manifest: expected schema_version 1 and an assets array");
   }
+  // The declared digest contract is data too. Compressor's `_manifest` emits hash_algorithm
+  // "sha256" and hash_length 8 (the truncated filename hash), and every entry carries the full
+  // 64-hex sha256 of its shipped bytes. Inspector computes sha256 and compares that full digest, so
+  // an algorithm it cannot compute - or a name-hash width that cannot be a sha256 hex prefix - is
+  // refused here, before any request, instead of one misleading digest failure per asset.
+  if (manifest.hash_algorithm !== undefined && manifest.hash_algorithm !== "sha256") {
+    throw new Error(`unsupported manifest: hash_algorithm ${JSON.stringify(manifest.hash_algorithm)} is not sha256`);
+  }
+  const hashLength = manifest.hash_length;
+  if (hashLength !== undefined && !(Number.isInteger(hashLength) && hashLength >= 1 && hashLength <= 64)) {
+    throw new Error(`unsupported manifest: hash_length ${JSON.stringify(hashLength)} is not 1-64 sha256 hex characters`);
+  }
   const policy = new UrlPolicy({ allowPrivate });
   const base = policy.parse(baseUrl);
   await policy.resolve(base.href);

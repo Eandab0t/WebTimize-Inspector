@@ -751,6 +751,25 @@ test("manifest verification ignores unknown keys and rejects incompatible or mal
         label
       );
     }
+    // The declared digest contract is data too: Inspector computes sha256 over full digests, so an
+    // algorithm or name-hash width it cannot compute has to be refused up front. Before this check
+    // the manifest was accepted and every asset came back as a bogus digest failure.
+    const contract = [
+      ["sha384 algorithm", { ...manifest, hash_algorithm: "sha384" }, /hash_algorithm "sha384"/],
+      ["md5 algorithm", { ...manifest, hash_algorithm: "md5" }, /hash_algorithm "md5"/],
+      ["128-character name hash", { ...manifest, hash_length: 128 }, /hash_length 128/],
+      ["zero-length name hash", { ...manifest, hash_length: 0 }, /hash_length 0/],
+      ["stringly-typed name hash", { ...manifest, hash_length: "8" }, /hash_length "8"/]
+    ];
+    for (const [label, body, message] of contract) {
+      const casePath = path.join(temp, `manifest-contract-${label.replace(/[^a-z]+/gi, "-")}.json`);
+      await fs.writeFile(casePath, JSON.stringify(body));
+      await assert.rejects(
+        () => verifyManifest(casePath, fixtureServer.url, { allowPrivate: true }),
+        message,
+        label
+      );
+    }
     // Unparsable JSON is rejected by name rather than as a bare parser error.
     const brokenPath = path.join(temp, "manifest-broken-json.json");
     await fs.writeFile(brokenPath, '{ "schema_version": 1, ');

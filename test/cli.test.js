@@ -291,6 +291,15 @@ test("CLI verify fails closed on a manifest it cannot trust", async () => {
   assert.equal(counted.code, 3, "a malformed entry is a counted failure");
   assert.match(counted.stdout, /Verified 0\/1 assets; 1 failure/);
   assert.match(counted.stdout, /FAIL null: invalid manifest entry: expected an object/);
+
+  // A manifest naming a digest Inspector cannot compute is refused as untrusted input, not run
+  // through per-asset verification and reported as a wall of digest failures.
+  const algorithm = path.join(temp, "manifest-unsupported-algorithm.json");
+  await fs.writeFile(algorithm, JSON.stringify({ schema_version: 1, hash_algorithm: "sha384", assets: [] }));
+  const uncomputable = await runCapturingExit(["verify", algorithm, "http://127.0.0.1:1/", "--allow-private"]);
+  assert.equal(uncomputable.code, 2, "an algorithm Inspector cannot compute is an error, not a verdict");
+  assert.match(uncomputable.stderr, /unsupported manifest: hash_algorithm "sha384"/);
+  assert.doesNotMatch(uncomputable.stdout, /Verified/);
 });
 
 test("invalid input exits 2 rather than inventing a report", async () => {
