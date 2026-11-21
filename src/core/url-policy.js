@@ -259,12 +259,6 @@ export class UrlPolicy {
   }
 }
 
-export async function assertSafeUrl(rawUrl, { allowPrivate = false } = {}) {
-  const policy = new UrlPolicy({ allowPrivate });
-  await policy.resolve(rawUrl);
-  return policy.parse(rawUrl).href;
-}
-
 /**
  * Make one HTTP request with connection-time address validation. Redirects are
  * followed explicitly so every destination is checked by the same policy.

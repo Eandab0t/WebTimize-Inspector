@@ -109,7 +109,3 @@ export async function inspectHttp(url, policy, {
     };
   }
 }
-
-export function headerValue(headers, name) {
-  return header(headers, name);
-}
