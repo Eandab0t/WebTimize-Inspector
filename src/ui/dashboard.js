@@ -36,8 +36,15 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-function sendText(response, status, value, contentType = "text/plain; charset=utf-8") {
+// The standalone HTML report is one document with its own inline <style> block and no external
+// requests. The dashboard policy's `style-src 'self'` strips that stylesheet, so the report route
+// gets a policy that permits the inline styles and allows nothing else on the page.
+const REPORT_POLICY =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+function sendText(response, status, value, contentType = "text/plain; charset=utf-8", headers = {}) {
   securityHeaders(response, contentType);
+  for (const [name, headerValue] of Object.entries(headers)) response.setHeader(name, headerValue);
   response.writeHead(status);
   response.end(value);
 }
@@ -281,7 +288,8 @@ export async function startDashboard({ port = 4173 } = {}) {
           return;
         }
         if (html) {
-          sendText(response, 200, renderHtml(report), "text/html; charset=utf-8");
+          sendText(response, 200, renderHtml(report), "text/html; charset=utf-8",
+            { "content-security-policy": REPORT_POLICY });
         } else {
           response.setHeader("content-disposition", `attachment; filename="webtim-inspector-${id}.json"`);
           sendJson(response, 200, report);

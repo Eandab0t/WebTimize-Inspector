@@ -50,6 +50,19 @@ test("dashboard is loopback-only, token-protected and returns a real local scan"
     assert.match(report.headers.get("content-type"), /application\/json/);
     assert.equal((await report.json()).scanId, body.report.scanId);
 
+    // The HTML route serves the standalone report, which styles itself with an inline <style>
+    // block. A policy that only allows same-origin stylesheets strips it, so the document's own
+    // policy has to permit that stylesheet and nothing else (no scripts, fetches or frames).
+    const reportPage = await fetch(`${base}/api/report/${body.report.scanId}.html`, {
+      headers: { "x-inspector-token": dashboard.token }
+    });
+    assert.equal(reportPage.status, 200);
+    assert.match(reportPage.headers.get("content-type"), /text\/html/);
+    const policy = reportPage.headers.get("content-security-policy");
+    assert.match(policy, /default-src 'none'/);
+    assert.match(policy, /style-src 'unsafe-inline'/);
+    assert.match(await reportPage.text(), /<style>/);
+
     const history = await (await fetch(`${base}/api/scans`, {
       headers: { "x-inspector-token": dashboard.token }
     })).json();
