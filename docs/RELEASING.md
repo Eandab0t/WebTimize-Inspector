@@ -2,7 +2,7 @@
 
 No release has been published yet. When the owner approves a release:
 
-1. Confirm `npm test` passes (currently 41 tests) and
+1. Confirm `npm test` passes with 0 failures and
    `npm pack --dry-run` shows only intended files.
 2. Confirm `package.json` and `src/core/meta.js` versions agree
    (covered by `test/version.test.js`).

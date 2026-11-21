@@ -20,9 +20,8 @@ No browser was downloaded for Inspector; Playwright-core launches the existing C
 
 ```text
 npm test
-tests 41
-pass 41
-fail 0
+ℹ fail 0   # every test must pass; the count grows as coverage is added
+snapshot 2026-11-20: 49 tests, 49 passed, 0 failed
 duration_ms approximately 23 s (Windows, serialized real-browser tests)
 ```
 

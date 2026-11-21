@@ -25,6 +25,67 @@
 
 ### Fixed
 
+- **Query-string resource identity**: the per-resource discriminators for `failed-request`,
+  `http-error-response`, `blocked-by-policy` and `mime-mismatch` used only the pathname, so a page
+  requesting `/missing.js?v=1` and `/missing.js?v=2` reported one finding for two broken resources.
+  They now fingerprint on pathname plus search, still without an origin, so a re-scan on a new
+  loopback port still compares and a resource requested twice stays one finding. Pinned in
+  `test/scanner.test.js`.
+- **Crawl finding aggregation**: `aggregateFindings` in `src/crawl/crawl.js` grouped pages' findings
+  by rule, title and severity only, so the per-resource query identity was lost again at site
+  scope and `/missing.js?v=1`/`?v=2` produced one aggregated finding. The group key now includes the
+  finding's `element`, which `createFinding` already fingerprints on, so those variants stay two
+  site findings with their own `occurrences`/`affectedPages` while an identical resource stays one.
+  Pinned in `test/crawl.test.js`.
+- **Per-exception findings**: `reliability.javascript-exception` had no per-exception identity, so two
+  uncaught errors on one page collapsed into the first. The browser capture now keeps each page
+  error's stack alongside its message (the report's `runs[].pageErrors` still exposes message
+  strings), and the finding is identified by the first stack frame's path plus line/column - stable
+  across an ephemeral port, unlike message text. The set of errors counted as page errors, blocking
+  and every other rule are unchanged; pinned in `test/scanner.test.js`.
+- **Blocked-request findings**: `reliability.blocked-by-policy` carried no per-resource identity, so
+  two requests blocked on one page fingerprint identically and only the first was reported. Each
+  blocked request is now identified by its pathname, so every blocked resource keeps its own finding
+  while an ephemeral loopback port still compares. Blocking behaviour, the set of blocked requests
+  and their reasons are unchanged; pinned in `test/scanner.test.js` with a fixture page that probes
+  two distinct metadata paths.
+- **Per-resource failure findings**: `reliability.failed-request` and `http-error-response` used the
+  resource type (`script`, `image`) as their `element`, and the scanner's fingerprint treats that as
+  the finding's identity, so two failing scripts on one page produced a single finding naming only the
+  first. Each failure is now identified by its pathname, so every failed resource keeps its own
+  finding while a local re-scan on a new ephemeral port still compares. Pinned in
+  `test/scanner.test.js` with a fixture page that loads two missing scripts.
+- **MIME audit coverage**: the reliability check only knew the expected type for CSS, JavaScript,
+  images, fonts, JSON and HTML, so a wrong `Content-Type` on `.xml`, `.txt`, `.map`, `.webmanifest` or
+  `.wasm` produced no finding at all. It now checks those extensions, accepts `application/xml` and
+  `text/xml` (and `application/manifest+json` or `application/json`), and keeps every mislabelled
+  resource as its own finding - previously duplicates collapsed into the first because findings with
+  no element fingerprint identically. Correctly served `font/woff2`, `image/avif` and
+  `application/wasm` stay unflagged; pinned in `test/scanner.test.js`.
+- **Local-directory scan fidelity**: the temporary static server served `.map`, `.xml`, `.txt`, `.mjs`,
+  `.webmanifest`, `.csv`, `.wasm`, `.gif`, `.otf` and `.mp4` as `application/octet-stream`, which made the
+  browser refuse a module script and made feeds, source maps and notes look mislabelled. The MIME
+  table now matches a real static host (`.mp4` included, as `video/mp4`), and the compression rule reads
+  the served `content-type`
+  instead of Chrome's resource type, so a script that fetches an already-compressed `.woff2` or
+  `.avif` is no longer reported as uncompressed text. A genuinely mislabelled stylesheet and a
+  genuinely uncompressed script are still reported, pinned in `test/scanner.test.js` and
+  `test/performance.test.js`.
+- **`verify` against compressed hosts**: the SHA-256 was computed over the transfer body, so a host
+  that served gzip or brotli (which the request asks for) reported a correct CSS or JS asset as a
+  hash mismatch and exited 3. The digest is now computed over the decoded body, driven by the
+  response's `content-encoding` rather than by our request, `contentEncoding` still reports that
+  header, and an encoding the verifier cannot decode fails closed instead of comparing encoded
+  bytes; such a row is still a counted failure, but it now keeps the observed status, size and
+  encoding rather than reading as a request that never got a response. Covered in
+  `test/report.test.js` by gzip, brotli, deflate, unconditional-compression, fail-closed
+  (chained `gzip, br`) and identity-reporting cases; the compressed-host and fail-closed cases fail
+  on the previous code.
+- **Dashboard DNS rebinding**: every route now rejects a request whose `Host` is not a loopback
+  literal (`127.0.0.1`, `localhost`, `[::1]`) on the listening port, so a rebound page cannot load
+  the token-bearing dashboard or reach the API with a hostname it chose. The 403 path serves no HTML
+  and no token, and the per-process token plus same-origin mutation check still apply. Covered by a
+  Host-header regression test in `test/dashboard.test.js`.
 - **Dashboard entry point**: `src/cli.js` now imports `./ui/dashboard.js`. A new end-to-end CLI regression test starts `dashboard --port 0`, verifies the loopback health endpoint and closes the child process.
 - Narrow crawl results no longer overflow horizontally: long page URLs and evidence text wrap, and
   the page-coverage table uses a fixed layout. The 390 px result view measured a 12 px overflow
@@ -35,7 +96,11 @@
 
 ### Verified
 
-- 41/41 tests pass, including the dashboard entry-point regression and the package/metadata version check.
+- A manifest emitted by Compressor 0.3.0's real CLI export path (`--hash --manifest`) is consumed by
+  `verify` in the test suite against that build's own output: five assets, zero failures, including
+  the `font/woff2` and `image/avif` entries the older fixtures did not carry.
+- `npm test` passes with no failures, including the dashboard entry-point regression and the
+  package/metadata version check.
 - Real Chrome captures at 1440, 1024, 768 and 390 px cover the idle dashboard, running crawl,
   completed crawl, expanded page evidence, comparison, report, error, partial/cancelled, dark mode
   and keyboard focus. All four dashboard widths and the 1440/390 report captures report zero

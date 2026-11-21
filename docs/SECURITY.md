@@ -105,6 +105,7 @@ header is not labelled a vulnerability; it is labelled a configuration observati
 | SSRF through target URL | Reduced, tested | Deny lists, DNS resolution, connection lookup, explicit redirect validation |
 | Browser DNS rebinding | Reduced, not eliminated as an OS guarantee | Chrome uses a loopback validating proxy that resolves and pins the validated address; the proxy is still application software, not a firewall/namespace |
 | Malicious page content in report | Reduced | DOM text is output as text and HTML-escaped; no page scripts execute in the dashboard |
+| Dashboard DNS rebinding | Reduced, tested | Every route rejects a request whose `Host` is not a loopback literal (`127.0.0.1`, `localhost`, `[::1]`) on the real listening port, answering 403 before the token-bearing page is served; the per-process token and same-origin mutation check remain as second controls |
 | Dashboard CSRF | Reduced | Token plus same-origin mutation checks |
 | Local directory traversal | Reduced | Explicit user selection, static-server containment |
 | Cookie/secret leakage | Reduced | Values and raw headers omitted |
