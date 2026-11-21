@@ -2,6 +2,15 @@ import { createFinding } from "../core/findings.js";
 import { formatBytes, hostLabel, summarizeNumber } from "../core/util.js";
 
 const TEXT_TYPES = new Set(["document", "script", "stylesheet", "fetch", "xmlhttprequest"]);
+// Chrome's resource type says how an asset was requested, not what it is: a script that fetches a
+// .woff2 or .avif reports `fetch`, and gzip on those formats buys nothing. The served MIME decides;
+// the resource type is only the fallback when no response header was captured.
+const TEXTUAL_MIME = /^(?:text\/|application\/(?:json|xml|javascript|ecmascript)$|[\w.+-]+\/[\w.+-]*\+(?:json|xml)$)/;
+function isTextualResource(response, resource) {
+  const essence = String(response?.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+  if (!essence) return TEXT_TYPES.has(response?.type || resource.initiatorType);
+  return TEXTUAL_MIME.test(essence);
+}
 
 function metricRun(run, targetUrl) {
   const page = run.pageData;
@@ -220,9 +229,8 @@ export function performanceAudit({ browser, http, url }) {
     }
     const uncompressed = firstPage.resources.filter((resource) => {
       const response = browser.runs[0].responses.find((item) => item.url === resource.name);
-      const type = response?.type || resource.initiatorType;
       const encoding = response?.headers?.["content-encoding"];
-      return TEXT_TYPES.has(type) && resource.transferSize > 10 * 1024 && !encoding;
+      return isTextualResource(response, resource) && resource.transferSize > 10 * 1024 && !encoding;
     });
     if (uncompressed.length) {
       findings.push(createFinding({
