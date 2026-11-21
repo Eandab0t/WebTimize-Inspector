@@ -76,11 +76,11 @@ test("response size and timeout limits fail closed", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
   await assert.rejects(
     () => requestSafe(new URL("/huge", fixture.url).href, { policy: local, maxBytes: 1024 }),
-    /exceeds/i
+    { name: "UrlPolicyError", code: "RESPONSE_TOO_LARGE", message: "response exceeds 1024 bytes" }
   );
   await assert.rejects(
     () => requestSafe(new URL("/slow", fixture.url).href, { policy: local, timeoutMs: 100 }),
-    /timed out/i
+    { name: "UrlPolicyError", code: "TIMEOUT", message: "request timed out" }
   );
 });
 
