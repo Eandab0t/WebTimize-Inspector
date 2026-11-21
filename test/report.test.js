@@ -561,6 +561,127 @@ test("a manifest from Compressor's export path verifies, including its font and 
   }
 });
 
+test("the committed unhashed --avif export verifies, including the kept PNG fallback", async () => {
+  const root = path.resolve("fixtures/compressor-0.3.0-avif-unhashed");
+  const manifestPath = path.join(root, "manifest.json");
+  const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+  // Producer identity: a real `--avif` build without `--hash`, consumed here as data only.
+  assert.equal(manifest.schema_version, 1);
+  assert.deepEqual(manifest.tool, { name: "webtim", version: "0.3.0" });
+  assert.deepEqual(manifest.assets.map((asset) => asset.final), [
+    "css/app.css", "img/photo.avif", "img/photo.png"
+  ]);
+  for (const asset of manifest.assets) {
+    assert.equal(asset.hashed, false, asset.final);
+    assert.equal(asset.final, asset.original, asset.final);
+  }
+  // The alternate and the fallback share one stem. Compressor keeps the original as the <picture>
+  // fallback instead of renaming it (unlike --webp), so both ship and both must be verified.
+  const avif = manifest.assets.find((asset) => asset.type === "image/avif");
+  const png = manifest.assets.find((asset) => asset.type === "image/png");
+  assert.ok(avif && png, "both the AVIF alternate and the PNG fallback are published");
+  assert.equal(path.parse(avif.final).name, path.parse(png.final).name);
+  // The fallback's entry maps to a real file whose bytes are the input image Compressor was given,
+  // and the shipped HTML names the alternate while keeping that fallback.
+  assert.equal(
+    createHash("sha256").update(await fs.readFile(path.join(root, png.final))).digest("hex"),
+    png.sha256
+  );
+  assert.match(
+    await fs.readFile(path.join(root, "index.html"), "utf8"),
+    /<picture><source srcset=img\/photo\.avif type=image\/avif><img src=img\/photo\.png/
+  );
+
+  const fixtureServer = await createStaticServer(root);
+  try {
+    const result = await verifyManifest(manifestPath, fixtureServer.url, { allowPrivate: true });
+    assert.equal(result.summary.total, 3);
+    assert.equal(result.summary.failures, 0);
+    const rows = new Map(result.assets.map((row) => [row.final, row]));
+    for (const asset of manifest.assets) {
+      const row = rows.get(asset.final);
+      assert.ok(row, asset.final);
+      assert.equal(row.error, null, asset.final);
+      assert.equal(row.status, 200, asset.final);
+      // The digest is computed and reported for every entry, including the AVIF alternate whose
+      // name never existed in the input tree: a skipped comparison would leave hashActual null.
+      assert.equal(row.hashActual, asset.sha256, asset.final);
+      assert.equal(row.hashMatch, true, asset.final);
+    }
+    // The AVIF MIME type is compared, not waved through as an unknown format.
+    assert.equal(rows.get(avif.final).typeExpected, "image/avif");
+    assert.equal(rows.get(avif.final).typeActual, "image/avif");
+    assert.equal(rows.get(avif.final).typeMatch, true);
+    assert.equal(rows.get(png.final).typeMatch, true);
+    // The stylesheet keeps naming the still-present fallback and only minification changed it.
+    assert.equal(rows.get("css/app.css").typeMatch, true);
+    const css = await fs.readFile(path.join(root, "css/app.css"), "utf8");
+    assert.match(css, /img\/photo\.png/);
+    assert.doesNotMatch(css, /\.avif/);
+  } finally {
+    fixtureServer.server.closeAllConnections();
+    await fixtureServer.close();
+  }
+});
+
+test("a missing AVIF alternate is a counted failure, not a silent pass", async () => {
+  const root = path.resolve("fixtures/compressor-0.3.0-avif-unhashed");
+  const manifestPath = path.join(root, "manifest.json");
+  const deployed = path.join(temp, "avif-alternate-missing");
+  await fs.rm(deployed, { recursive: true, force: true });
+  await fs.cp(root, deployed, { recursive: true });
+  await fs.rm(path.join(deployed, "img/photo.avif"));
+  const fixtureServer = await createStaticServer(deployed);
+  try {
+    const result = await verifyManifest(manifestPath, fixtureServer.url, { allowPrivate: true });
+    assert.equal(result.summary.total, 3);
+    assert.equal(result.summary.failures, 1, "the absent alternate is the only failure");
+    const rows = new Map(result.assets.map((row) => [row.final, row]));
+    const missing = rows.get("img/photo.avif");
+    assert.equal(missing.status, 404);
+    assert.equal(missing.hashMatch, false);
+    assert.equal(missing.typeMatch, false);
+    // The response arrived, so this is a response row rather than a transport error: the 404 status
+    // is what the failure count reads, and the missing file leaves both verdicts false.
+    assert.equal(missing.error, null);
+    assert.equal(missing.typeActual, "text/plain; charset=utf-8");
+    // The other two entries still verify, so the failure cannot come from a broken fixture copy.
+    for (const name of ["css/app.css", "img/photo.png"]) {
+      assert.equal(rows.get(name).status, 200, name);
+      assert.equal(rows.get(name).hashMatch, true, name);
+      assert.equal(rows.get(name).typeMatch, true, name);
+    }
+  } finally {
+    fixtureServer.server.closeAllConnections();
+    await fixtureServer.close();
+  }
+});
+
+test("a host that does not send image/avif fails the alternate's type check", async () => {
+  // Many static hosts have no AVIF mapping and answer application/octet-stream. That is a real
+  // deployment defect the type comparison exists to catch, so it must not read as success just
+  // because the bytes match.
+  const root = path.resolve("fixtures/compressor-0.3.0-avif-unhashed");
+  const manifestPath = path.join(root, "manifest.json");
+  const host = await createCompressingServer(root, { mode: "gzip", honourAccept: true });
+  try {
+    const result = await verifyManifest(manifestPath, host.url, { allowPrivate: true });
+    assert.equal(result.summary.total, 3);
+    assert.equal(result.summary.failures, 1);
+    const rows = new Map(result.assets.map((row) => [row.final, row]));
+    const alternate = rows.get("img/photo.avif");
+    assert.equal(alternate.typeExpected, "image/avif");
+    assert.equal(alternate.typeActual, "application/octet-stream");
+    assert.equal(alternate.typeMatch, false);
+    assert.equal(alternate.hashMatch, true, "the bytes are still right; only the type is wrong");
+    // The PNG fallback is unaffected: this failure is specific to the AVIF mapping.
+    assert.equal(rows.get("img/photo.png").typeMatch, true);
+  } finally {
+    host.server.closeAllConnections();
+    await host.close();
+  }
+});
+
 test("the committed Compressor manifest keeps the shape verifyManifest reads", async () => {
   const manifest = JSON.parse(await fs.readFile(path.resolve("fixtures/compressor-0.3.0/manifest.json"), "utf8"));
   // Producer (Compressor `build.py _manifest`) against consumer (verifyManifest): the consumer

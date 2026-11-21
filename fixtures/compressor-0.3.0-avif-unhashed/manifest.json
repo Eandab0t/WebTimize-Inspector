@@ -1,0 +1,36 @@
+{
+  "assets": [
+    {
+      "final": "css/app.css",
+      "hashed": false,
+      "original": "css/app.css",
+      "reason": "hashing not enabled",
+      "sha256": "242bd4b65087f032fe2cd6386875a119442b1c67d42cd5b264a6521c06ff6928",
+      "type": "text/css"
+    },
+    {
+      "final": "img/photo.avif",
+      "hashed": false,
+      "original": "img/photo.avif",
+      "reason": "hashing not enabled",
+      "sha256": "52234ace4234753fc19dd9ea12c96cc2668f71524bd24f576d0b92c8ced191b6",
+      "type": "image/avif"
+    },
+    {
+      "final": "img/photo.png",
+      "hashed": false,
+      "original": "img/photo.png",
+      "reason": "hashing not enabled",
+      "sha256": "e225507c1f4baa44f4c014b85f8ff3858914350ebd7c3f39a75e2063a2bab766",
+      "type": "image/png"
+    }
+  ],
+  "dry_run": false,
+  "hash_algorithm": "sha256",
+  "hash_length": 8,
+  "schema_version": 1,
+  "tool": {
+    "name": "webtim",
+    "version": "0.3.0"
+  }
+}

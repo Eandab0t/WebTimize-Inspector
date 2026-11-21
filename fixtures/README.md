@@ -96,3 +96,26 @@ referencing `font/brand.woff2` and `img/photo.avif`, a 1x1 PNG and placeholder W
 Only `manifest.json` and the five files it lists are committed, because those are the only files
 Inspector fetches. Do not edit these by hand; regenerate with the command above and keep the
 manifest and the files together.
+
+## `compressor-0.3.0-avif-unhashed/`
+
+A real `--avif` build **without** `--hash`, committed so the kept-original conversion path is
+pinned by producer output instead of a hand-written manifest. Unlike `--webp`, AVIF is additive:
+`img/photo.png` is kept byte for byte as the `<picture>` fallback and `img/photo.avif` is added
+beside it, so the manifest lists both names for one source image and the stylesheet's `url()`
+still names the PNG. Generated on 2026-11-21 on Windows with Python 3.11.9 and Pillow 13.0.0
+(libavif 1.4.2):
+
+    python -m webtim.cli <site> -o <out> --avif --manifest manifest.json
+
+The input site was `index.html` (`<link href="css/app.css" rel="stylesheet">` and
+`<img src="img/photo.png" alt="p">`), `css/app.css`
+(`.hero { background: url("../img/photo.png") no-repeat; }` then `body{color:red}`), and a
+deterministic 150x100 seeded-noise PNG. Building twice produced byte-identical `manifest.json`
+(stored-blob sha256 `d8907a260f034e3a2818e94bb770474d775b21bba11e33642764b4998af171d6`),
+`index.html`, `css/app.css`, `img/photo.avif` and `img/photo.png`,
+so this is not hand-edited evidence. `img/photo.png` is the input image itself,
+kept as the fallback; the shipped HTML wraps it in
+`<picture><source srcset=img/photo.avif type=image/avif><img src=img/photo.png ...></picture>`.
+Only `manifest.json`, the three files it lists and `index.html` are committed. Do not edit these
+by hand; regenerate with the command above and keep the manifest and the files together.
