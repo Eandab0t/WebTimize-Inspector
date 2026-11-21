@@ -8,6 +8,13 @@ test("dashboard is loopback-only, token-protected and returns a real local scan"
   const dashboard = await startDashboard({ port: 0 });
   const base = dashboard.url;
   try {
+    // README: the dashboard "binds to 127.0.0.1 only". Every other assertion here reaches the
+    // server through dashboard.url, so binding every interface would leave them all green; assert
+    // the listener itself, in both the address it reports and the URL it advertises.
+    const listener = dashboard.server.address();
+    assert.equal(listener.address, "127.0.0.1");
+    assert.equal(listener.family, "IPv4");
+    assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     const page = await fetch(base);
     assert.equal(page.status, 200);
     const html = await page.text();
