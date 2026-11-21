@@ -9,24 +9,37 @@ after(async () => { if (fixture) await fixture.close(); });
 
 test("private, loopback, link-local, metadata and non-canonical destinations are rejected", async () => {
   const policy = new UrlPolicy();
-  for (const url of [
-    "http://localhost/",
-    "http://metadata.google.internal/",
-    "file:///etc/passwd",
-    "http://user:pass@example.com/"
+  // Each case pins the shipped class, code and message. These matchers used to be `undefined`, which
+  // accepted any thrown value at all, so a TypeError or an unrelated throw read as a correct refusal.
+  for (const [url, code, message] of [
+    ["http://localhost/", "PRIVATE_HOST", "blocked hostname: localhost"],
+    ["http://metadata.google.internal/", "METADATA_HOST", "blocked metadata hostname: metadata.google.internal"],
+    ["file:///etc/passwd", "INVALID_SCHEME", "only http and https URLs are supported"],
+    ["http://user:pass@example.com/", "URL_CREDENTIALS", "credentials in URLs are not accepted"]
   ]) {
-    assert.throws(() => policy.parse(url), undefined, url);
+    assert.throws(() => policy.parse(url), { name: "UrlPolicyError", code, message }, url);
   }
-  for (const url of [
-    "http://127.0.0.1/",
-    "http://10.1.2.3/",
-    "http://172.16.0.1/",
-    "http://192.168.1.1/",
-    "http://169.254.169.254/latest/meta-data/",
-    "http://[::1]/",
-    "http://[fd00::1]/"
+  // WHATWG URL normalization rewrites hexadecimal, octal and short IPv4 spellings before the policy
+  // ever sees them, so the non-canonical guard is reachable only at the hostname boundary: pin it
+  // there, and pin that the spelling it normalizes to is still refused as a private address.
+  assert.throws(
+    () => policy.assertHostname("0x7f000001"),
+    { name: "UrlPolicyError", code: "NUMERIC_HOST", message: "non-canonical numeric address is not accepted" }
+  );
+  await assert.rejects(
+    () => policy.resolve("http://0x7f.0.0.1/"),
+    { name: "UrlPolicyError", code: "PRIVATE_ADDRESS", message: "blocked IP address: 127.0.0.1" }
+  );
+  for (const [url, code, message] of [
+    ["http://127.0.0.1/", "PRIVATE_ADDRESS", "blocked IP address: 127.0.0.1"],
+    ["http://10.1.2.3/", "PRIVATE_ADDRESS", "blocked IP address: 10.1.2.3"],
+    ["http://172.16.0.1/", "PRIVATE_ADDRESS", "blocked IP address: 172.16.0.1"],
+    ["http://192.168.1.1/", "PRIVATE_ADDRESS", "blocked IP address: 192.168.1.1"],
+    ["http://169.254.169.254/latest/meta-data/", "METADATA_ADDRESS", "blocked metadata address: 169.254.169.254"],
+    ["http://[::1]/", "PRIVATE_ADDRESS", "blocked IP address: ::1"],
+    ["http://[fd00::1]/", "PRIVATE_ADDRESS", "blocked IP address: fd00::1"]
   ]) {
-    await assert.rejects(() => policy.resolve(url), undefined, url);
+    await assert.rejects(() => policy.resolve(url), { name: "UrlPolicyError", code, message }, url);
   }
   assert.equal(isBlockedAddress("::ffff:127.0.0.1"), true);
   assert.equal(isBlockedAddress("2606:4700:4700::1111"), false);
@@ -37,7 +50,10 @@ test("an explicitly local scan can reach loopback but still cannot reach metadat
   const local = new UrlPolicy({ allowPrivate: true });
   assert.equal(local.parse(fixture.url).href, fixture.url);
   assert.equal(local.parse("http://169.254.169.254/").hostname, "169.254.169.254");
-  await assert.rejects(() => local.resolve("http://169.254.169.254/"), /metadata/i);
+  await assert.rejects(
+    () => local.resolve("http://169.254.169.254/"),
+    { name: "UrlPolicyError", code: "METADATA_ADDRESS", message: "blocked metadata address: 169.254.169.254" }
+  );
 });
 
 test("requestSafe validates the connection and follows an allowed redirect", async () => {
@@ -52,7 +68,7 @@ test("requestSafe rejects a redirect into a metadata endpoint", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
   await assert.rejects(
     () => requestSafe(new URL("/redirect-private", fixture.url).href, { policy: local }),
-    /metadata/i
+    { name: "UrlPolicyError", code: "METADATA_ADDRESS", message: "blocked metadata address: 169.254.169.254" }
   );
 });
 
@@ -70,5 +86,8 @@ test("response size and timeout limits fail closed", async () => {
 
 test("the default policy rejects a local fixture before a browser is launched", async () => {
   const policy = new UrlPolicy();
-  await assert.rejects(() => policy.resolve(fixture.url), /blocked|private/i);
+  await assert.rejects(
+    () => policy.resolve(fixture.url),
+    { name: "UrlPolicyError", code: "PRIVATE_ADDRESS", message: "blocked IP address: 127.0.0.1" }
+  );
 });
