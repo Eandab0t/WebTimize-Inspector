@@ -70,8 +70,9 @@ assets are single-line files, so the sha256 values it records still match the by
 A real `--webp` build from the same producer (WebTimize Compressor 0.3.0), committed so the
 converted-image shape is pinned by an artifact instead of a hand-written manifest. `--webp` replaces
 the source image (there is no `<picture>` fallback), so the converted entry's `original` is the
-`img/hero.webp` name and the input `img/hero.png` does not appear at all. Generated on 2026-11-21 on
-Windows with Python 3.11.9 and Pillow 13.0.0:
+`img/hero.webp` name - the pre-hash name in the output graph, a file that exists in no input tree -
+and the input `img/hero.png` does not appear at all. Generated on 2026-11-21 on Windows with
+Python 3.11.9 and Pillow 13.0.0:
 
     python -m webtim.cli <site> -o <site>/out --webp --hash --manifest manifest.json
 
@@ -103,8 +104,10 @@ A real `--avif` build **without** `--hash`, committed so the kept-original conve
 pinned by producer output instead of a hand-written manifest. Unlike `--webp`, AVIF is additive:
 `img/photo.png` is kept byte for byte as the `<picture>` fallback and `img/photo.avif` is added
 beside it, so the manifest lists both names for one source image and the stylesheet's `url()`
-still names the PNG. Generated on 2026-11-21 on Windows with Python 3.11.9 and Pillow 13.0.0
-(libavif 1.4.2):
+still names the PNG. Both entries' `original` values are the pre-hash names in the output graph, not
+input files: `img/photo.avif` was produced by the conversion, and `img/photo.png` matches the input
+path only because the fallback is kept. Only `final` names a file in the published tree. Generated
+on 2026-11-21 on Windows with Python 3.11.9 and Pillow 13.0.0 (libavif 1.4.2):
 
     python -m webtim.cli <site> -o <out> --avif --manifest manifest.json
 
