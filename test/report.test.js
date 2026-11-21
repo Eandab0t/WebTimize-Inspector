@@ -757,6 +757,7 @@ test("manifest verification ignores unknown keys and rejects incompatible or mal
     const contract = [
       ["sha384 algorithm", { ...manifest, hash_algorithm: "sha384" }, /hash_algorithm "sha384"/],
       ["md5 algorithm", { ...manifest, hash_algorithm: "md5" }, /hash_algorithm "md5"/],
+      ["twelve-character name hash", { ...manifest, hash_length: 12 }, /hash_length 12/],
       ["128-character name hash", { ...manifest, hash_length: 128 }, /hash_length 128/],
       ["zero-length name hash", { ...manifest, hash_length: 0 }, /hash_length 0/],
       ["stringly-typed name hash", { ...manifest, hash_length: "8" }, /hash_length "8"/]

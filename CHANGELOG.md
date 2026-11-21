@@ -28,8 +28,8 @@
 - **`verify` on an unsupported digest contract**: `hash_algorithm` and `hash_length` were treated as
   documentation and never read, so a manifest declaring `sha384` or a 128-character name hash was
   accepted and reported `Verified 0/0 assets; 0 failure(s).` or one digest failure per asset. `verify`
-  now refuses a declared algorithm other than `sha256`, or a `hash_length` that is not an integer
-  from 1 to 64, before any URL resolution or request, exiting `2` with `unsupported manifest: …`
+  now refuses a declared algorithm other than `sha256`, or a `hash_length` other than `8`, before
+  any URL resolution or request, exiting `2` with `unsupported manifest: …`
   like the other untrusted-manifest cases. Pinned in `test/report.test.js`, and in `test/cli.test.js`
   for the exit code.
 - **`verify` on untrusted manifests**: a manifest whose root was `null` or an array, or whose asset

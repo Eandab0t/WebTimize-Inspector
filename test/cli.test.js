@@ -300,6 +300,14 @@ test("CLI verify fails closed on a manifest it cannot trust", async () => {
   assert.equal(uncomputable.code, 2, "an algorithm Inspector cannot compute is an error, not a verdict");
   assert.match(uncomputable.stderr, /unsupported manifest: hash_algorithm "sha384"/);
   assert.doesNotMatch(uncomputable.stdout, /Verified/);
+
+  // The same refusal covers a name-hash width other than the exporter's 8.
+  const length = path.join(temp, "manifest-unsupported-length.json");
+  await fs.writeFile(length, JSON.stringify({ schema_version: 1, hash_length: 12, assets: [] }));
+  const wrongLength = await runCapturingExit(["verify", length, "http://127.0.0.1:1/", "--allow-private"]);
+  assert.equal(wrongLength.code, 2, "a hash_length verify cannot match is an error, not a verdict");
+  assert.match(wrongLength.stderr, /unsupported manifest: hash_length 12/);
+  assert.doesNotMatch(wrongLength.stdout, /Verified/);
 });
 
 test("invalid input exits 2 rather than inventing a report", async () => {
