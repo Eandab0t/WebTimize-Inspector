@@ -169,7 +169,11 @@ function aggregateFindings(pages) {
   const groups = new Map();
   for (const page of pages) {
     for (const finding of page.findings || []) {
-      const key = [finding.ruleId, finding.title, finding.severity].join("\n");
+      // Element belongs in the site-level key because it is part of the finding's own identity
+      // (`createFinding` fingerprints on it): two resources that differ only by query string share
+      // rule, title and severity and used to merge into one finding. Per-resource elements are
+      // pathname plus search, never an origin, so a crawl on a new loopback port groups identically.
+      const key = [finding.ruleId, finding.title, finding.severity, finding.element || ""].join("\n");
       if (!groups.has(key)) {
         groups.set(key, {
           ...finding,

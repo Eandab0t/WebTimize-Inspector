@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Failed local resources</title>
+</head>
+<body>
+  <h1>Failed local resources</h1>
+  <p>These scripts are missing on purpose: same resource type, different paths, one requested twice,
+    and two that differ only by query string.</p>
+  <script src="/missing-a.js"></script>
+  <script src="/missing-a.js"></script>
+  <script src="/missing-b.js"></script>
+  <script src="/failing-query.js?v=1"></script>
+  <script src="/failing-query.js?v=2"></script>
+</body>
+</html>

@@ -238,7 +238,9 @@ export async function runScan(input = {}) {
     runs: browser?.runs?.map((run) => ({
       run: run.run,
       navigationError: run.navigationError,
-      pageErrors: run.pageErrors,
+      // The run keeps message and stack for the audit; the report keeps the message strings it
+      // documented before, so its shape does not change.
+      pageErrors: (run.pageErrors || []).map((error) => error.message),
       failedRequests: run.failedRequests,
       blockedRequests: run.blockedRequests,
       consoleMessages: run.consoleMessages,

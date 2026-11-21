@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mislabelled local assets</title>
+</head>
+<body>
+  <h1>Mislabelled local assets</h1>
+  <p>The test host serves the assets this page fetches with deliberately wrong content types.</p>
+  <script>
+    Promise.all(["/feed.xml", "/notes.txt", "/bundle.js.map", "/site.webmanifest", "/module.wasm"]
+      .map((path) => fetch(path).then((response) => response.arrayBuffer())));
+  </script>
+</body>
+</html>

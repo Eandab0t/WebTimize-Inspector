@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Local build assets used to check MIME and compression fidelity.">
+  <title>Local build assets</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/module.mjs"></script>
+</head>
+<body>
+  <h1>Local build assets</h1>
+  <p>Every file here is served by Inspector's temporary static server.</p>
+  <script src="/big.js"></script>
+  <script>
+    Promise.all(["/data.json", "/feed.xml", "/notes.txt", "/bundle.js.map", "/site.webmanifest", "/module.wasm", "/font.woff2", "/image.avif", "/clip.mp4"]
+      .map((path) => fetch(path).then((response) => response.arrayBuffer())));
+  </script>
+</body>
+</html>

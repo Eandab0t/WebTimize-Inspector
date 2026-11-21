@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import path from "node:path";
 import { after, before, test } from "node:test";
 import { createFixtureServer } from "../fixtures/site-server.js";
 import { crawlSite, normalizeCrawlUrl, parseSitemap } from "../src/crawl/crawl.js";
+import { createStaticServer } from "../src/core/local-server.js";
 import { fetchRobots, parseRobots, robotsAllows } from "../src/crawl/robots.js";
 import { UrlPolicy } from "../src/core/url-policy.js";
 import { renderHtml } from "../src/report/report.js";
@@ -136,6 +138,41 @@ test("a bounded crawl discovers same-origin pages, respects robots, records fail
   assert.match(renderHtml(report), /Site crawl/);
   assert.match(renderHtml(report), /Affects \d+ page\(s\)/);
   assert.equal(report.status, "partial");
+});
+
+test("a crawl keeps query-differing resources as separate site findings", async () => {
+  const server = await createStaticServer(path.resolve("fixtures/local-assets"));
+  const page = new URL("/failing.html", server.url).href;
+  try {
+    const report = await crawlSite({
+      url: page,
+      allowPrivate: true,
+      categories: ["reliability"],
+      maxPages: 1,
+      maxDepth: 0
+    });
+    const errors = report.findings.filter((finding) => finding.ruleId === "reliability.http-error-response");
+    const query = errors.filter((finding) => finding.element.startsWith("/failing-query.js"));
+    assert.deepEqual(
+      query.map((finding) => finding.element).sort(),
+      ["/failing-query.js?v=1", "/failing-query.js?v=2"],
+      "the query string keeps the two resources apart at site scope"
+    );
+    for (const finding of query) {
+      // Each site finding accounts for the one page that requested it.
+      assert.equal(finding.occurrences, 1);
+      assert.equal(finding.pageCount, 1);
+      assert.deepEqual(finding.affectedPages, [page]);
+    }
+    // The fixture requests /missing-a.js twice: one resource, one site finding.
+    const repeated = errors.filter((finding) => finding.element === "/missing-a.js");
+    assert.equal(repeated.length, 1, "a resource requested twice stays one site finding");
+    assert.equal(repeated[0].occurrences, 1);
+    assert.equal(repeated[0].pageCount, 1);
+  } finally {
+    server.server.closeAllConnections();
+    await server.close();
+  }
 });
 
 test("crawl page and depth limits are explicit, deterministic and not reported as passes", async () => {

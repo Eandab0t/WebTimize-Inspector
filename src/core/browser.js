@@ -250,7 +250,12 @@ export async function auditBrowser({
           consoleMessages.push({ type: message.type(), text: message.text().slice(0, 500) });
         }
       });
-      page.on("pageerror", (error) => pageErrors.push(String(error.message || error).slice(0, 500)));
+      // The stack is the only place the source location (URL, line, column) exists, and the audit needs
+      // it to identify each exception. The report still exposes only the message for this array.
+      page.on("pageerror", (error) => pageErrors.push({
+        message: String(error.message || error).slice(0, 500),
+        stack: String(error.stack || "").slice(0, 2000)
+      }));
       page.on("requestfailed", (request) => {
         failedRequests.push({
           url: request.url(),

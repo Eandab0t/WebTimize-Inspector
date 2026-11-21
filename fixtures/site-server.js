@@ -136,6 +136,18 @@ export function createFixtureServer({ host = "127.0.0.1", port = 0 } = {}) {
     if (url.pathname === "/ssrf.html") {
       return send(response, 200, `<!doctype html><html lang="en"><head><title>SSRF fixture</title></head><body><h1>SSRF fixture</h1><img src="http://169.254.169.254/latest/meta-data/" alt="metadata probe"><script>fetch("http://169.254.169.254/latest/meta-data/").catch(()=>{});</script></body></html>`);
     }
+    if (url.pathname === "/ssrf-multi.html") {
+      return send(response, 200, `<!doctype html><html lang="en"><head><title>SSRF multi fixture</title></head><body><h1>SSRF multi fixture</h1><img src="http://169.254.169.254/latest/meta-data/" alt="metadata probe"><img src="http://169.254.169.254/latest/user-data/" alt="metadata probe two"></body></html>`);
+    }
+    if (url.pathname === "/throws-multi.html") {
+      return send(response, 200, `<!doctype html><html lang="en"><head><title>Exception fixture</title></head><body><h1>Exception fixture</h1><script src="/throws-a.js"></script><script src="/throws-b.js"></script></body></html>`);
+    }
+    if (url.pathname === "/throws-a.js") {
+      return send(response, 200, "window.fixtureFirstException = true;\nthrow new Error(\"fixture first exception\");\n", { "content-type": "text/javascript" });
+    }
+    if (url.pathname === "/throws-b.js") {
+      return send(response, 200, "window.fixtureSecondException = true;\nthrow new Error(\"fixture second exception\");\n", { "content-type": "text/javascript" });
+    }
     if (url.pathname === "/third-party.js") {
       return send(response, 200, "window.fixtureThirdParty = true;", { "content-type": "text/javascript" });
     }

@@ -1,0 +1,1 @@
+Local build asset fixture. Served as text/plain, the way a static host serves a .txt file.

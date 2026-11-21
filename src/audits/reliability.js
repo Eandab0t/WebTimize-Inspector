@@ -4,19 +4,48 @@ function add(findings, input) {
   findings.push(createFinding({ category: "reliability", ...input }));
 }
 
-function expectedType(url) {
+// A resource's extension says what a static host should send. Extensions missing from this table are
+// not judged at all, so a wrong header on `.xml` or `.wasm` used to pass silently; entries holding
+// several types cover spellings mainstream hosts legitimately disagree on. Matching is by substring,
+// so a `charset` parameter never counts as a mismatch.
+function expectedTypes(url) {
   try {
     const path = new URL(url).pathname.toLowerCase();
-    if (path.endsWith(".css")) return "text/css";
-    if (path.endsWith(".js") || path.endsWith(".mjs")) return "javascript";
-    if (/\.(png|jpe?g|gif|webp|avif|svg|ico)$/.test(path)) return "image/";
-    if (/\.(woff2?|ttf|otf)$/.test(path)) return "font/";
-    if (path.endsWith(".json")) return "application/json";
-    if (path.endsWith(".html") || path.endsWith("/")) return "text/html";
+    if (path.endsWith(".css")) return ["text/css"];
+    if (path.endsWith(".js") || path.endsWith(".mjs")) return ["javascript"];
+    if (/\.(png|jpe?g|gif|webp|avif|svg|ico)$/.test(path)) return ["image/"];
+    if (/\.(woff2?|ttf|otf)$/.test(path)) return ["font/"];
+    if (path.endsWith(".json") || path.endsWith(".map")) return ["application/json"];
+    if (path.endsWith(".webmanifest")) return ["application/manifest+json", "application/json"];
+    if (path.endsWith(".xml")) return ["application/xml", "text/xml"];
+    if (path.endsWith(".txt")) return ["text/plain"];
+    if (path.endsWith(".wasm")) return ["application/wasm"];
+    if (path.endsWith(".html") || path.endsWith("/")) return ["text/html"];
   } catch {
     return null;
   }
   return null;
+}
+
+// Playwright reports an uncaught exception with a stack whose first frame is its source location. The
+// path plus line/column survive a new ephemeral port, which message text does not; an error without a
+// usable frame gets no element rather than a message-derived key that changes whenever the copy does.
+function exceptionLocation(stack) {
+  const frame = /(https?:\/\/\S+?):(\d+):(\d+)/.exec(String(stack || ""));
+  if (!frame) return null;
+  try {
+    return `${new URL(frame[1]).pathname}:${frame[2]}:${frame[3]}`;
+  } catch {
+    return null;
+  }
+}
+
+// Port-free per-resource identity: pathname plus search. The query string can name a different
+// resource (`/app.js?v=1` vs `?v=2`), so keeping only the pathname collapsed two failures into one
+// finding. The origin stays out so a local re-scan on a new ephemeral port fingerprints identically.
+function resourceKey(url) {
+  const parsed = new URL(url);
+  return `${parsed.pathname}${parsed.search}`;
 }
 
 export function reliabilityAudit({ browser, http, url }) {
@@ -65,8 +94,9 @@ export function reliabilityAudit({ browser, http, url }) {
       description: "An uncaught exception was reported by the browser. The message is evidence; the affected user flow still needs a manual check.",
       severity: "high",
       confidence: "high",
-      evidence: error,
+      evidence: error.message,
       url,
+      element: exceptionLocation(error.stack) || "",
       detection: "Browser pageerror event",
       reference: "https://developer.mozilla.org/en-US/docs/Web/API/Window/error_event",
       remediation: "Fix the failing script and verify the feature it controls. Do not suppress the exception without understanding it.",
@@ -85,7 +115,9 @@ export function reliabilityAudit({ browser, http, url }) {
       confidence: "high",
       evidence: request.url,
       url: request.url,
-      element: request.type,
+      // Path plus query, not the resource type: the scanner fingerprints on element and drops
+      // later duplicates, so two failed scripts used to collapse into one finding.
+      element: resourceKey(request.url),
       detection: "Browser requestfailed event",
       reference: "https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming",
       remediation: "Check the URL, server status, TLS, CORS and policy blocking; confirm the resource is required.",
@@ -103,6 +135,9 @@ export function reliabilityAudit({ browser, http, url }) {
       confidence: "high",
       evidence: blocked.url,
       url: blocked.url,
+      // Path plus query, not the full URL: two requests blocked on one page used to fingerprint
+      // identically and collapse into one finding, and a re-scan still compares across a new port.
+      element: resourceKey(blocked.url),
       detection: "Playwright request interception",
       reference: "https://owasp.org/www-project-web-security-testing-guide/",
       remediation: "Inspect the URL and remaining request budget. Do not relax the scanner policy without understanding the destination.",
@@ -122,7 +157,8 @@ export function reliabilityAudit({ browser, http, url }) {
       confidence: "high",
       evidence: response.url,
       url: response.url,
-      element: response.type,
+      // Same discriminator as failed-request: path and query keep each error its own finding.
+      element: resourceKey(response.url),
       detection: "Browser response status",
       reference: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status",
       remediation: "Fix the resource path or server route; if the resource is optional, remove the broken reference.",
@@ -153,10 +189,10 @@ export function reliabilityAudit({ browser, http, url }) {
   const mimeMismatches = [];
   for (const resource of page.resources || []) {
     const response = (run.responses || []).find((item) => item.url === resource.name);
-    const expected = expectedType(resource.name);
+    const expected = expectedTypes(resource.name);
     const actual = response?.headers?.["content-type"] || "";
-    if (expected && actual && !actual.toLowerCase().includes(expected)) {
-      mimeMismatches.push({ url: resource.name, expected, actual });
+    if (expected && actual && !expected.some((type) => actual.toLowerCase().includes(type))) {
+      mimeMismatches.push({ url: resource.name, expected: expected.join(" or "), actual });
     }
   }
   for (const mismatch of mimeMismatches) {
@@ -168,6 +204,10 @@ export function reliabilityAudit({ browser, http, url }) {
       confidence: "medium",
       evidence: mismatch.url,
       url: mismatch.url,
+      // The scanner fingerprints findings without the origin and drops later duplicates, so the
+      // path plus query is what keeps several mislabelled resources on one page as separate
+      // findings without full URLs, which change with the local ephemeral port.
+      element: resourceKey(mismatch.url),
       detection: "Resource extension and response Content-Type",
       reference: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Type",
       remediation: "Serve the correct Content-Type and set X-Content-Type-Options: nosniff after testing.",

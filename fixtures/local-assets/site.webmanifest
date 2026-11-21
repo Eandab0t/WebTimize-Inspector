@@ -1,0 +1,6 @@
+{
+  "name": "Local build assets",
+  "short_name": "Assets",
+  "start_url": "/",
+  "display": "standalone"
+}
