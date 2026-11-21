@@ -25,6 +25,12 @@
 
 ### Fixed
 
+- **`verify` on untrusted manifests**: a manifest whose root was `null` or an array, or whose asset
+  entry was not an object, reached a `TypeError` instead of an explicit refusal, and unparsable JSON
+  surfaced a bare parser message. `verify` now rejects unparsable JSON and non-object roots by name
+  before any request, and counts a non-object entry as a failed row (`invalid manifest entry:
+  expected an object`) so it neither aborts the run nor disappears. Pinned in `test/report.test.js`,
+  with the CLI's exit codes in `test/cli.test.js`.
 - **Query-string resource identity**: the per-resource discriminators for `failed-request`,
   `http-error-response`, `blocked-by-policy` and `mime-mismatch` used only the pathname, so a page
   requesting `/missing.js?v=1` and `/missing.js?v=2` reported one finding for two broken resources.

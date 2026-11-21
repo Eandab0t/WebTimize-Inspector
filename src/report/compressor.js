@@ -75,8 +75,19 @@ export async function verifyManifest(manifestPath, baseUrl, {
   timeoutMs = 15_000,
   maxBytes = 20 * 1024 * 1024
 } = {}) {
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  if (manifest.schema_version !== 1 || !Array.isArray(manifest.assets)) {
+  const text = fs.readFileSync(manifestPath, "utf8");
+  let manifest;
+  try {
+    manifest = JSON.parse(text);
+  } catch (error) {
+    // A manifest is editable data: unparsable input must name itself instead of surfacing a bare
+    // parser message that could describe any file.
+    throw new Error(`unsupported manifest: not valid JSON (${error.message})`);
+  }
+  // `null` and arrays are valid JSON but not a manifest, and reading a property from them used to
+  // raise a TypeError rather than this explicit error.
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)
+      || manifest.schema_version !== 1 || !Array.isArray(manifest.assets)) {
     throw new Error("unsupported manifest: expected schema_version 1 and an assets array");
   }
   const policy = new UrlPolicy({ allowPrivate });
@@ -84,6 +95,26 @@ export async function verifyManifest(manifestPath, baseUrl, {
   await policy.resolve(base.href);
   const results = [];
   for (const asset of manifest.assets) {
+    if (!asset || typeof asset !== "object" || Array.isArray(asset)) {
+      // An entry that is not an object cannot be validated or fetched. Count it as a failure rather
+      // than throwing a TypeError that aborts the whole run without a row.
+      results.push({
+        original: null,
+        final: null,
+        url: null,
+        status: null,
+        hashExpected: null,
+        hashActual: null,
+        hashMatch: false,
+        typeExpected: null,
+        typeActual: null,
+        typeMatch: false,
+        contentEncoding: null,
+        cacheControl: null,
+        error: "invalid manifest entry: expected an object"
+      });
+      continue;
+    }
     if (!isPlainRelativePath(asset.final)) {
       results.push(failureResult(asset, null, 'invalid manifest entry: "final" must be a plain relative path'));
       continue;

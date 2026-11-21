@@ -205,6 +205,28 @@ test("CLI verify refuses manifest entries that would select another origin or es
   }
 });
 
+test("CLI verify fails closed on a manifest it cannot trust", async () => {
+  const future = path.join(temp, "manifest-future-version.json");
+  await fs.writeFile(future, JSON.stringify({ schema_version: 2, assets: [] }));
+  const versioned = await runCapturingExit(["verify", future, "http://127.0.0.1:1/", "--allow-private"]);
+  assert.equal(versioned.code, 2, "an unsupported version is an error, not an empty success");
+  assert.match(versioned.stderr, /unsupported manifest: expected schema_version 1 and an assets array/);
+  assert.doesNotMatch(versioned.stdout, /Verified/);
+
+  const broken = path.join(temp, "manifest-broken-json.json");
+  await fs.writeFile(broken, '{ "schema_version": 1,');
+  const invalid = await runCapturingExit(["verify", broken, "http://127.0.0.1:1/", "--allow-private"]);
+  assert.equal(invalid.code, 2);
+  assert.match(invalid.stderr, /unsupported manifest: not valid JSON/);
+
+  const entries = path.join(temp, "manifest-null-entry.json");
+  await fs.writeFile(entries, JSON.stringify({ schema_version: 1, assets: [null] }));
+  const counted = await runCapturingExit(["verify", entries, "http://127.0.0.1:1/", "--allow-private"]);
+  assert.equal(counted.code, 3, "a malformed entry is a counted failure");
+  assert.match(counted.stdout, /Verified 0\/1 assets; 1 failure/);
+  assert.match(counted.stdout, /FAIL null: invalid manifest entry: expected an object/);
+});
+
 test("invalid input exits 2 rather than inventing a report", async () => {
   await assert.rejects(
     () => run(["scan", "http://127.0.0.1:1/", "--quiet"]),

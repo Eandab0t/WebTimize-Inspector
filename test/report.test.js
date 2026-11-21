@@ -613,8 +613,12 @@ test("manifest verification ignores unknown keys and rejects incompatible or mal
     const rejected = [
       ["future schema version", { ...manifest, schema_version: 2 }],
       ["stringly-typed version", { ...manifest, schema_version: "1" }],
+      ["missing schema_version", { ...manifest, schema_version: undefined }],
       ["missing assets array", withoutAssets],
-      ["assets object", { ...manifest, assets: {} }]
+      ["assets object", { ...manifest, assets: {} }],
+      // Valid JSON that is not a manifest used to reach a TypeError instead of this error.
+      ["array manifest", []],
+      ["null manifest", null]
     ];
     const requestsBefore = requests.length;
     for (const [label, body] of rejected) {
@@ -626,8 +630,47 @@ test("manifest verification ignores unknown keys and rejects incompatible or mal
         label
       );
     }
+    // Unparsable JSON is rejected by name rather than as a bare parser error.
+    const brokenPath = path.join(temp, "manifest-broken-json.json");
+    await fs.writeFile(brokenPath, '{ "schema_version": 1, ');
+    await assert.rejects(
+      () => verifyManifest(brokenPath, fixtureServer.url, { allowPrivate: true }),
+      /^Error: unsupported manifest: not valid JSON \(/,
+      "unparsable manifest"
+    );
     // A manifest Inspector cannot read must not drive a single request.
     assert.equal(requests.length, requestsBefore, "rejected manifests must not produce requests");
+  } finally {
+    fixtureServer.server.off("request", record);
+    fixtureServer.server.closeAllConnections();
+    await fixtureServer.close();
+  }
+});
+
+test("manifest entries that are not objects are counted, not crashed", async () => {
+  const root = path.resolve("fixtures/compressor-0.3.0");
+  const manifestPath = path.join(temp, "manifest-non-object-entries.json");
+  // `null` makes JSON.stringify keep the entry; the others cover array, string and number entries.
+  await fs.writeFile(manifestPath, JSON.stringify({
+    schema_version: 1,
+    assets: [null, [], "css/a.css", 7]
+  }));
+  const fixtureServer = await createStaticServer(root);
+  const requests = [];
+  const record = (request) => requests.push(request.url);
+  fixtureServer.server.on("request", record);
+  try {
+    const result = await verifyManifest(manifestPath, fixtureServer.url, { allowPrivate: true });
+    assert.equal(result.summary.total, 4);
+    assert.equal(result.summary.failures, 4, "every malformed entry is a counted failure");
+    for (const row of result.assets) {
+      assert.equal(row.error, "invalid manifest entry: expected an object");
+      assert.equal(row.status, null);
+      assert.equal(row.url, null);
+      assert.equal(row.hashMatch, false);
+      assert.equal(row.typeMatch, false);
+    }
+    assert.deepEqual(requests, [], "malformed entries must never reach the network");
   } finally {
     fixtureServer.server.off("request", record);
     fixtureServer.server.closeAllConnections();
