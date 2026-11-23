@@ -3,8 +3,9 @@ import dns from "node:dns";
 import { after, before, test } from "node:test";
 import { createFixtureServer } from "../fixtures/site-server.js";
 import { isBlockedAddress, isMetadataAddress, requestSafe, UrlPolicy } from "../src/core/url-policy.js";
-import { inspectHttp } from "../src/core/http-audit.js";
+import * as httpAudit from "../src/core/http-audit.js";
 import { fetchRobots } from "../src/crawl/robots.js";
+import * as crawl from "../src/crawl/crawl.js";
 import { seoAudit } from "../src/audits/seo.js";
 
 let fixture;
@@ -272,7 +273,7 @@ test("the call sites that never prevalidate are still refused at connection time
     const page = `http://guard.test:${fixture.port}/`;
 
     // src/core/http-audit.js:66 - the page fetch, the first request any scan makes.
-    const http = await inspectHttp(page, policy);
+    const http = await httpAudit.inspectHttp(page, policy);
     assert.equal(http.ok, false);
     assert.deepEqual(http.error, {
       code: "PRIVATE_ADDRESS",
@@ -305,6 +306,56 @@ test("the call sites that never prevalidate are still refused at connection time
     assert.ok(broken, "the blocked link must be reported as broken");
     assert.match(broken.description, /connection-time address is blocked: 127\.0\.0\.1/);
   } finally {
+    guard.restore();
+  }
+});
+
+test("http-audit cannot reach its origin-level fetches without a successful page request", async () => {
+  const guard = stubDns(["127.0.0.1"]);
+  const seen = [];
+  const record = (request) => seen.push(request.url);
+  fixture.server.on("request", record);
+  try {
+    // `optionalText` (:47) is private to this module and is only called at :70-71, after the page
+    // fetch at :66 resolved; its URLs are derived from that page's origin. So the closest this
+    // call site can be driven is the page fetch itself, and the run must end there.
+    assert.equal(httpAudit.optionalText, undefined, "optionalText must stay module-private");
+    const http = await httpAudit.inspectHttp(`http://guard.test:${fixture.port}/`, new UrlPolicy());
+    assert.deepEqual(http.error, {
+      code: "PRIVATE_ADDRESS",
+      message: "connection-time address is blocked: 127.0.0.1"
+    });
+    // No robots.txt or sitemap.xml attempt is made, only the refused page fetch consulted the
+    // resolver, and the destination - which is this fixture - received nothing at all.
+    assert.equal(http.robots, null);
+    assert.equal(http.sitemap, null);
+    assert.equal(guard.calls(), 1);
+    assert.deepEqual(seen, [], "a refused request must never reach the destination");
+  } finally {
+    fixture.server.off("request", record);
+    guard.restore();
+  }
+});
+
+test("the crawler refuses a private-resolving origin before any robots or sitemap request", async () => {
+  const guard = stubDns(["127.0.0.1"]);
+  const seen = [];
+  const record = (request) => seen.push(request.url);
+  fixture.server.on("request", record);
+  try {
+    // `fetchSitemaps` (:116) is private to crawl.js, builds its policy internally, and only runs
+    // after `fetchRobots` succeeded for the origin whose start URL was already resolved at :281.
+    // A private-resolving origin is therefore refused before either request exists - with the
+    // resolve-time wording, which is what separates this gate from the connection-time one.
+    assert.equal(crawl.fetchSitemaps, undefined, "fetchSitemaps must stay module-private");
+    await assert.rejects(
+      () => crawl.crawlSite({ url: `http://guard.test:${fixture.port}/`, runs: 1 }),
+      { name: "UrlPolicyError", code: "PRIVATE_ADDRESS", message: "hostname resolves to a blocked address: 127.0.0.1" }
+    );
+    assert.equal(guard.calls(), 1, "the start URL is resolved once, before any request");
+    assert.deepEqual(seen, [], "a refused request must never reach the destination");
+  } finally {
+    fixture.server.off("request", record);
     guard.restore();
   }
 });
