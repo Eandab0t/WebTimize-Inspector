@@ -318,3 +318,55 @@ test("dashboard serves its own assets and refuses unknown routes, invalid eviden
     await new Promise((resolve) => dashboard.server.close(resolve));
   }
 });
+
+test("dashboard refuses a second scan while one is still running", async () => {
+  const dashboard = await startDashboard({ port: 0 });
+  const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: dashboard.url };
+  const read = { "x-inspector-token": dashboard.token };
+  try {
+    // The heavy payload is the point: the refusal is only reachable while a job is live, and the
+    // first 202 is written after `activeJob` is assigned, so this second request is guaranteed to
+    // meet a running job instead of racing a fast one. A cheap payload would make the assertion
+    // timing-dependent rather than a pin.
+    const first = await fetch(`${dashboard.url}/api/scan`, {
+      method: "POST",
+      headers: mutation,
+      body: JSON.stringify({
+        localDir: path.resolve("fixtures/local-site"),
+        categories: ["performance", "accessibility", "seo", "security", "reliability", "privacy"],
+        crawl: true,
+        maxPages: 25,
+        maxDepth: 2
+      })
+    });
+    assert.equal(first.status, 202);
+    const { id, job } = await first.json();
+    assert.equal(job.status, "running");
+
+    // The handler reads one module-level slot, so the second scan is refused with no job created:
+    // the body carries only `error` and no id, and the first job is still the running one.
+    const second = await fetch(`${dashboard.url}/api/scan`, {
+      method: "POST",
+      headers: mutation,
+      body: JSON.stringify({ localDir: path.resolve("fixtures/local-site"), categories: ["security"] })
+    });
+    assert.equal(second.status, 429);
+    assert.deepEqual(await second.json(), { error: "another scan is running; wait for it to finish" });
+
+    const live = await (await fetch(`${dashboard.url}/api/scans/${id}`, { headers: read })).json();
+    assert.equal(live.job.status, "running", "the refused request must not have replaced or queued a job");
+
+    // Tear the crawl down the way a user would, so the server closes with nothing running.
+    await fetch(`${dashboard.url}/api/scans/${id}/cancel`, { method: "POST", headers: mutation, body: "{}" });
+    let status = "running";
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const body = await (await fetch(`${dashboard.url}/api/scans/${id}`, { headers: read })).json();
+      status = body.job.status;
+      if (status !== "running") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.notEqual(status, "running", "the started scan must reach a terminal state before teardown");
+  } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+  }
+});
