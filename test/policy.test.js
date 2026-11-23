@@ -134,6 +134,21 @@ test("requestSafe returns an accepted status that carries no Location", async ()
   assert.equal(result.bytes, Buffer.byteLength("moved without a target"));
 });
 
+test("requestSafe returns an accepted status whose Location is present but empty", async () => {
+  const local = new UrlPolicy({ allowPrivate: true });
+  const requested = new URL("/empty-location", fixture.url).href;
+  const result = await requestSafe(requested, { policy: local });
+  // The gate tests falsiness, so a present-but-empty Location is refused like an absent one:
+  // `new URL("", current)` resolves to the current URL, so following it would re-request this page
+  // and record self-hops until the redirect budget ran out.
+  assert.deepEqual(result.redirects, []);
+  assert.equal(result.url, requested);
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.location, "", "an empty header is preserved as empty, not as absent");
+  assert.equal(result.body.toString(), "empty location");
+  assert.equal(result.bytes, Buffer.byteLength("empty location"));
+});
+
 test("requestSafe rejects a redirect into a metadata endpoint", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
   await assert.rejects(
