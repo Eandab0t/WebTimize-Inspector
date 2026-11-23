@@ -271,3 +271,56 @@ test("the proxy refuses a hostname resolving to the metadata endpoint, and allow
     await strict.close();
   }
 });
+
+test("the proxy refuses the literal metadata IP a redirect points at, without ever resolving it", async () => {
+  const seen = [];
+  const record = (request) => seen.push(request.headers.host);
+  fixture.server.on("request", record);
+  const open = await startValidatingProxy({ policy: new UrlPolicy({ allowPrivate: true }) });
+  const strict = await startValidatingProxy({ policy: new UrlPolicy() });
+  const guard = stubDns(["127.0.0.1"]);
+  try {
+    // The proxy never follows a redirect, so /redirect-private only hands the literal metadata URL
+    // back to the caller; the gate fires on the caller's next request to it, which is what is
+    // driven here. This is the literal-IP metadata branch, distinct from the literal-IP *private*
+    // block (which reports `blocked IP address`) and from the hostname metadata test in bb45eb7
+    // (which reports `hostname resolves to a metadata address`): a refactor that collapsed the two
+    // metadata messages into one, or that folded this branch into the private one, fails here.
+    const redirecting = `http://origin.test:${fixture.port}/redirect-private`;
+    const first = await proxyGet(open, redirecting);
+    assert.equal(first.status, 302);
+    const hop = new URL(first.headers.location, redirecting).href;
+    assert.equal(hop, "http://169.254.169.254/latest/meta-data/");
+    const reachedBefore = seen.length;
+    const resolutions = guard.calls();
+
+    // `net.isIP` path: checked before the private-address branch, and outside the allowPrivate gate.
+    await assert.rejects(
+      () => new UrlPolicy().resolve(hop),
+      {
+        name: "UrlPolicyError",
+        code: "METADATA_ADDRESS",
+        message: "blocked metadata address: 169.254.169.254"
+      }
+    );
+    await assert.rejects(
+      () => new UrlPolicy({ allowPrivate: true }).resolve(hop),
+      { name: "UrlPolicyError", code: "METADATA_ADDRESS", message: "blocked metadata address: 169.254.169.254" }
+    );
+    assert.equal(guard.calls(), resolutions, "a literal IP is never sent to the resolver");
+
+    const refused = await proxyGet(strict, hop);
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body, "blocked by Inspector URL policy: blocked metadata address: 169.254.169.254");
+    assert.equal(strict.stats.blocked, 1, "the proxy counted the refusal rather than dialling the endpoint");
+    assert.equal(strict.stats.bytes, 0, "no byte of the metadata endpoint was ever relayed");
+    assert.equal(guard.calls(), resolutions, "the proxy took the literal-IP path too");
+
+    assert.deepEqual(seen.slice(reachedBefore), [], "nothing reached the metadata destination");
+  } finally {
+    guard.restore();
+    fixture.server.off("request", record);
+    await strict.close();
+    await open.close();
+  }
+});
