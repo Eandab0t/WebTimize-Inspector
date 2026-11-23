@@ -223,3 +223,51 @@ test("a redirect hop whose hostname resolves to a private address is refused wit
     await open.close();
   }
 });
+
+test("the proxy refuses a hostname resolving to the metadata endpoint, and allowPrivate does not exempt it", async () => {
+  const seen = [];
+  const record = (request) => seen.push(request.headers.host);
+  fixture.server.on("request", record);
+  const strict = await startValidatingProxy({ policy: new UrlPolicy() });
+  const open = await startValidatingProxy({ policy: new UrlPolicy({ allowPrivate: true }) });
+  const guard = stubDns(["169.254.169.254"]);
+  try {
+    // What this distinguishes from the tests above: those pin the private-address branch and show
+    // `allowPrivate` switches it off; this pins the metadata branch, which is checked earlier in
+    // the same address loop and is not covered by `allowPrivate` at all. Collapsing the two
+    // branches into one would leave every other proxy test green and only fail here.
+    // The answer is the metadata endpoint itself, which is never connectable: it is refused during
+    // resolution, so no socket is created and no connection can leave the machine.
+    const target = "http://metadata.test/latest/meta-data/";
+    await assert.rejects(
+      () => new UrlPolicy().resolve(target),
+      {
+        name: "UrlPolicyError",
+        code: "METADATA_ADDRESS",
+        message: "hostname resolves to a metadata address: 169.254.169.254"
+      }
+    );
+    assert.equal(guard.calls(), 1);
+
+    const refused = await proxyGet(strict, target);
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body, "blocked by Inspector URL policy: hostname resolves to a metadata address: 169.254.169.254");
+    assert.equal(strict.stats.blocked, 1, "the proxy counted the refusal, so it never dialled the endpoint");
+    assert.equal(guard.calls(), 2, "the refused request resolved exactly once");
+
+    // The same target through a proxy that allows private addresses: still refused, because the
+    // metadata branch runs before the private one and ignores `allowPrivate`.
+    const stillRefused = await proxyGet(open, target);
+    assert.equal(stillRefused.status, 403);
+    assert.equal(stillRefused.body, "blocked by Inspector URL policy: hostname resolves to a metadata address: 169.254.169.254");
+    assert.equal(open.stats.blocked, 1);
+    assert.equal(guard.calls(), 3, "allowPrivate does not exempt the metadata branch");
+
+    assert.deepEqual(seen, [], "nothing reached the destination");
+  } finally {
+    guard.restore();
+    fixture.server.off("request", record);
+    await open.close();
+    await strict.close();
+  }
+});
