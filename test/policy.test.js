@@ -74,9 +74,12 @@ test("requestSafe rejects a redirect into a metadata endpoint", async () => {
 
 test("response size and timeout limits fail closed", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
+  // Derive the expected message from the option the guard is given: a repeated literal would still
+  // pass if the guard stopped reporting the cap it applied and hard-coded a count of its own.
+  const maxBytes = 512;
   await assert.rejects(
-    () => requestSafe(new URL("/huge", fixture.url).href, { policy: local, maxBytes: 1024 }),
-    { name: "UrlPolicyError", code: "RESPONSE_TOO_LARGE", message: "response exceeds 1024 bytes" }
+    () => requestSafe(new URL("/huge", fixture.url).href, { policy: local, maxBytes }),
+    { name: "UrlPolicyError", code: "RESPONSE_TOO_LARGE", message: `response exceeds ${maxBytes} bytes` }
   );
   await assert.rejects(
     () => requestSafe(new URL("/slow", fixture.url).href, { policy: local, timeoutMs: 100 }),
