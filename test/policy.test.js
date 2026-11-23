@@ -60,7 +60,12 @@ test("requestSafe validates the connection and follows an allowed redirect", asy
   const local = new UrlPolicy({ allowPrivate: true });
   const result = await requestSafe(new URL("/redirect", fixture.url).href, { policy: local });
   assert.equal(result.status, 200);
-  assert.equal(result.redirects.length, 1);
+  // The recorded hop is what a report shows, and counting hops accepted a record whose status or
+  // location was wrong. `redirects` records the URL that answered, its status, and the absolute URL
+  // the next hop parses to; the fixture's 302 carries `location: "/"`.
+  assert.deepEqual(result.redirects, [
+    { url: new URL("/redirect", fixture.url).href, status: 302, location: fixture.url }
+  ]);
   assert.match(result.body.toString(), /Controlled audit fixture/);
 });
 
