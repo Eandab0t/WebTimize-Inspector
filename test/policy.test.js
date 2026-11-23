@@ -69,6 +69,35 @@ test("requestSafe validates the connection and follows an allowed redirect", asy
   assert.match(result.body.toString(), /Controlled audit fixture/);
 });
 
+test("requestSafe resolves each relative redirect against the hop that sent it", async () => {
+  const local = new UrlPolicy({ allowPrivate: true });
+  const result = await requestSafe(new URL("/docs/start", fixture.url).href, { policy: local });
+  // `redirects` records current.href (the URL that answered), the response status, and next.href,
+  // the absolute URL the raw Location header parses to against that hop. Resolving against the
+  // base URL instead would record - and request - /next-step.html for the first hop.
+  assert.deepEqual(result.redirects, [
+    {
+      url: new URL("/docs/start", fixture.url).href,
+      status: 302,
+      location: new URL("/docs/next-step.html", fixture.url).href
+    },
+    {
+      url: new URL("/docs/next-step.html", fixture.url).href,
+      status: 302,
+      location: fixture.url
+    }
+  ]);
+  // Terminal outcome after following: the chain ends on the root page the fixture serves.
+  assert.equal(result.url, fixture.url);
+  assert.equal(result.status, 200);
+  assert.match(result.body.toString(), /Controlled audit fixture/);
+  // The same chain under a one-hop budget is a refusal, not a partial result.
+  await assert.rejects(
+    () => requestSafe(new URL("/docs/start", fixture.url).href, { policy: local, maxRedirects: 1 }),
+    { name: "UrlPolicyError", code: "TOO_MANY_REDIRECTS", message: "too many redirects" }
+  );
+});
+
 test("requestSafe rejects a redirect into a metadata endpoint", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
   await assert.rejects(

@@ -116,6 +116,19 @@ export function createFixtureServer({ host = "127.0.0.1", port = 0 } = {}) {
       const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/</loc></url><url><loc>${base}/docs/</loc></url><url><loc>${base}/crawl/</loc></url><url><loc>${base}/private/</loc></url></urlset>`;
       return send(response, 200, body, { "content-type": "application/xml; charset=utf-8" });
     }
+    // Two hops whose Location values are relative to the hop that sent them: `/docs/start` names
+    // "next-step.html" (a sibling under the same subpath) and that hop names "../" (back to the
+    // root). Resolving either against the scan's base URL instead of the current hop lands elsewhere.
+    if (url.pathname === "/docs/start") {
+      response.writeHead(302, { location: "next-step.html" });
+      response.end();
+      return;
+    }
+    if (url.pathname === "/docs/next-step.html") {
+      response.writeHead(302, { location: "../" });
+      response.end();
+      return;
+    }
     if (url.pathname === "/redirect") {
       response.writeHead(302, { location: "/", "set-cookie": "redirected=1; Path=/" });
       response.end();
