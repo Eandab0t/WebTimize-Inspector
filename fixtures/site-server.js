@@ -116,6 +116,11 @@ export function createFixtureServer({ host = "127.0.0.1", port = 0 } = {}) {
       const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/</loc></url><url><loc>${base}/docs/</loc></url><url><loc>${base}/crawl/</loc></url><url><loc>${base}/private/</loc></url></urlset>`;
       return send(response, 200, body, { "content-type": "application/xml; charset=utf-8" });
     }
+    // A status in the followed set with no Location to follow: the guard has to return the response
+    // rather than build a hop from `undefined`. The body makes the pass-through visible.
+    if (url.pathname === "/no-location") {
+      return send(response, 302, "moved without a target", { "content-type": "text/plain; charset=utf-8" });
+    }
     if (url.pathname === "/moved-308") {
       response.writeHead(308, { location: "/" });
       response.end();

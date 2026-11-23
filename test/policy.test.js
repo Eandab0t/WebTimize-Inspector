@@ -120,6 +120,20 @@ test("requestSafe follows every status in its set and returns the rest as-is", a
   assert.equal(notModified.headers.location, "/", "the header is passed through untouched");
 });
 
+test("requestSafe returns an accepted status that carries no Location", async () => {
+  const local = new UrlPolicy({ allowPrivate: true });
+  const requested = new URL("/no-location", fixture.url).href;
+  const result = await requestSafe(requested, { policy: local });
+  // The status is followable but there is nothing to follow: the response itself is the answer,
+  // with its body and byte count intact, not a hop built from `undefined`.
+  assert.deepEqual(result.redirects, []);
+  assert.equal(result.url, requested);
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.location, undefined);
+  assert.equal(result.body.toString(), "moved without a target");
+  assert.equal(result.bytes, Buffer.byteLength("moved without a target"));
+});
+
 test("requestSafe rejects a redirect into a metadata endpoint", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
   await assert.rejects(
