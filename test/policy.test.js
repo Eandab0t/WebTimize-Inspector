@@ -1,11 +1,29 @@
 import assert from "node:assert/strict";
+import dns from "node:dns";
 import { after, before, test } from "node:test";
 import { createFixtureServer } from "../fixtures/site-server.js";
 import { isBlockedAddress, isMetadataAddress, requestSafe, UrlPolicy } from "../src/core/url-policy.js";
+import { inspectHttp } from "../src/core/http-audit.js";
+import { fetchRobots } from "../src/crawl/robots.js";
+import { seoAudit } from "../src/audits/seo.js";
 
 let fixture;
 before(async () => { fixture = await createFixtureServer(); });
 after(async () => { if (fixture) await fixture.close(); });
+
+// `dns.lookup` is the one seam both DNS passes go through, and Node exposes it as a writable
+// property, so a test can answer with a public or a private address without any network access.
+// Answers are returned in order and the last one repeats.
+function stubDns(...answers) {
+  const real = dns.lookup;
+  let calls = 0;
+  dns.lookup = (hostname, options, callback) => {
+    const answer = answers[Math.min(calls, answers.length - 1)];
+    calls += 1;
+    callback(null, answer.map((address) => ({ address, family: address.includes(":") ? 6 : 4 })));
+  };
+  return { restore: () => { dns.lookup = real; }, calls: () => calls };
+}
 
 test("private, loopback, link-local, metadata and non-canonical destinations are rejected", async () => {
   const policy = new UrlPolicy();
@@ -204,4 +222,89 @@ test("the default policy rejects a local fixture before a browser is launched", 
     () => policy.resolve(fixture.url),
     { name: "UrlPolicyError", code: "PRIVATE_ADDRESS", message: "blocked IP address: 127.0.0.1" }
   );
+});
+
+test("requestSafe refuses a private destination at connection time with no prior resolve", async () => {
+  const guard = stubDns(["127.0.0.1"]);
+  try {
+    const target = `http://guard.test:${fixture.port}/`;
+    const policy = new UrlPolicy();
+    // The same input and code carry a different message per pass: `resolve` reports what the name
+    // resolved to, the connect-time guard reports that the connection itself was refused.
+    await assert.rejects(
+      () => policy.resolve(target),
+      { name: "UrlPolicyError", code: "PRIVATE_ADDRESS", message: "hostname resolves to a blocked address: 127.0.0.1" }
+    );
+    // requestSafe alone: nobody prevalidated this destination, so the `lookup` wiring is the only
+    // thing between the caller and a request to loopback.
+    await assert.rejects(
+      () => requestSafe(target, { policy }),
+      { name: "UrlPolicyError", code: "PRIVATE_ADDRESS", message: "connection-time address is blocked: 127.0.0.1" }
+    );
+  } finally {
+    guard.restore();
+  }
+});
+
+test("a resolver that answers public first and private second is refused at connection time", async () => {
+  const guard = stubDns(["93.184.216.34"], ["127.0.0.1"]);
+  try {
+    const target = `http://rebind.test:${fixture.port}/`;
+    const policy = new UrlPolicy();
+    // The first answer is public, so the pre-request validation passes...
+    assert.deepEqual(await policy.resolve(target), ["93.184.216.34"]);
+    // ...and the answer the socket would connect to is private, so the second pass must refuse it.
+    await assert.rejects(
+      () => requestSafe(target, { policy }),
+      { name: "UrlPolicyError", code: "PRIVATE_ADDRESS", message: "connection-time address is blocked: 127.0.0.1" }
+    );
+    assert.equal(guard.calls(), 2, "both passes must consult the resolver");
+  } finally {
+    guard.restore();
+  }
+});
+
+test("the call sites that never prevalidate are still refused at connection time", async () => {
+  const guard = stubDns(["127.0.0.1"]);
+  try {
+    const policy = new UrlPolicy();
+    const origin = `http://guard.test:${fixture.port}`;
+    const page = `http://guard.test:${fixture.port}/`;
+
+    // src/core/http-audit.js:66 - the page fetch, the first request any scan makes.
+    const http = await inspectHttp(page, policy);
+    assert.equal(http.ok, false);
+    assert.deepEqual(http.error, {
+      code: "PRIVATE_ADDRESS",
+      message: "connection-time address is blocked: 127.0.0.1"
+    });
+
+    // src/crawl/robots.js:91 - the origin's robots.txt, fetched without a prior resolve.
+    const robots = await fetchRobots(origin, policy);
+    assert.equal(robots.error, "connection-time address is blocked: 127.0.0.1");
+    assert.equal(robots.status, "disallowed");
+    assert.equal(robots.httpStatus, null);
+
+    // src/audits/seo.js:329 - an internal link on an otherwise audited page.
+    const seo = await seoAudit({
+      browser: {
+        runs: [{
+          pageData: {
+            title: "Guard page",
+            meta: { description: "connection-time guard" },
+            links: [{ href: `${page}next`, text: "next" }]
+          }
+        }]
+      },
+      http: {},
+      url: page,
+      policy
+    });
+    assert.equal(seo.linksChecked, 1);
+    const broken = seo.findings.find((finding) => finding.ruleId === "seo.broken-internal-link");
+    assert.ok(broken, "the blocked link must be reported as broken");
+    assert.match(broken.description, /connection-time address is blocked: 127\.0\.0\.1/);
+  } finally {
+    guard.restore();
+  }
 });
