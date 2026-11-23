@@ -235,3 +235,86 @@ test("dashboard refuses DNS-rebinding Host headers and keeps every loopback lite
     await new Promise((resolve) => dashboard.server.close(resolve));
   }
 });
+
+test("dashboard serves its own assets and refuses unknown routes, invalid evidence paths and unusable scan bodies", async () => {
+  const dashboard = await startDashboard({ port: 0 });
+  const base = dashboard.url;
+  const token = { "x-inspector-token": dashboard.token };
+  try {
+    // The other tests drive the page, the scan lifecycle, the report documents and the rebinding
+    // guard. These routes are served by the same loopback server and were never exercised: the
+    // asset paths the page loads, the evidence guard, the fall-through 404 and the scan-body
+    // validation. A wrong content-type or an unguarded evidence route would have gone unnoticed.
+    const css = await fetch(`${base}/style.css`);
+    assert.equal(css.status, 200);
+    assert.match(css.headers.get("content-type"), /^text\/css/);
+    assert.match(css.headers.get("content-security-policy"), /default-src 'self'/);
+    assert.equal(css.headers.get("x-content-type-options"), "nosniff");
+    assert.match(await css.text(), /WebTimize Inspector/);
+
+    const app = await fetch(`${base}/app.js`);
+    assert.equal(app.status, 200);
+    assert.match(app.headers.get("content-type"), /^text\/javascript/);
+    assert.match(await app.text(), /dataset\.token/);
+
+    const logo = await fetch(`${base}/webtimize-logo.png`);
+    assert.equal(logo.status, 200);
+    assert.equal(logo.headers.get("content-type"), "image/png");
+    const logoBytes = Buffer.from(await logo.arrayBuffer());
+    assert.equal(logoBytes.subarray(1, 4).toString("ascii"), "PNG", "the real logo file is served, not a placeholder");
+
+    const favicon = await fetch(`${base}/favicon.ico`);
+    assert.equal(favicon.status, 204);
+
+    const unknown = await fetch(`${base}/nope`);
+    assert.equal(unknown.status, 404);
+    assert.deepEqual(await unknown.json(), { error: "not found" });
+
+    // The encoded spelling is the one that reaches the evidence guard: an unencoded `../` is
+    // normalised away by the URL parser, never matches the route, and would only re-assert the
+    // fall-through 404 above.
+    const traversal = await fetch(`${base}/api/evidence/..%2Fevil.png`, { headers: token });
+    assert.equal(traversal.status, 400);
+    assert.deepEqual(await traversal.json(), { error: "invalid evidence path" });
+
+    const absolute = await fetch(`${base}/api/evidence/%2Fetc%2Fpasswd.png`, { headers: token });
+    assert.equal(absolute.status, 400);
+    assert.deepEqual(await absolute.json(), { error: "invalid evidence path" });
+
+    const unguarded = await fetch(`${base}/api/evidence/${"a".repeat(32)}.png`);
+    assert.equal(unguarded.status, 403, "the evidence route sits behind the token like the rest of /api");
+
+    const missing = await fetch(`${base}/api/evidence/${"a".repeat(32)}.png`, { headers: token });
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { error: "evidence not found" });
+
+    for (const [pathname, error] of [
+      ["/api/scans/00000000-0000-0000-0000-000000000000", "scan not found"],
+      ["/api/report/missing", "report not found"],
+      ["/api/compare?before=a&after=b", "both reports must exist"]
+    ]) {
+      const response = await fetch(`${base}${pathname}`, { headers: token });
+      assert.equal(response.status, 404, pathname);
+      assert.deepEqual(await response.json(), { error }, pathname);
+    }
+
+    // Both refusals happen before a job exists, so no scan is started and nothing is fetched.
+    const empty = await fetch(`${base}/api/scan`, {
+      method: "POST",
+      headers: { ...token, origin: base, "content-type": "application/json" },
+      body: "{}"
+    });
+    assert.equal(empty.status, 400);
+    assert.deepEqual(await empty.json(), { error: "url or localDir is required" });
+
+    const both = await fetch(`${base}/api/scan`, {
+      method: "POST",
+      headers: { ...token, origin: base, "content-type": "application/json" },
+      body: JSON.stringify({ url: "http://a.invalid/", localDir: path.resolve("fixtures/local-site") })
+    });
+    assert.equal(both.status, 400);
+    assert.deepEqual(await both.json(), { error: "use either url or localDir" });
+  } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+  }
+});
