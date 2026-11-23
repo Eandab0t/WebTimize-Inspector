@@ -249,9 +249,20 @@ export async function startDashboard({ port = 4173 } = {}) {
           sendJson(response, 429, { error: "another scan is running; wait for it to finish" });
           return;
         }
-        const payload = await readJson(request);
-        if (!payload.url && !payload.localDir) throw new Error("url or localDir is required");
-        if (payload.url && payload.localDir) throw new Error("use either url or localDir");
+        // Reserve the single slot before awaiting the body. Reading it yields, so assigning the slot
+        // afterwards let two simultaneous requests both see an empty one and both start a scan. The
+        // reservation is a bare marker rather than the job, so `/api/health` keeps reporting no
+        // active id until a job exists, and every path that does not start a job clears it again.
+        activeJob = { id: null };
+        let payload;
+        try {
+          payload = await readJson(request);
+          if (!payload.url && !payload.localDir) throw new Error("url or localDir is required");
+          if (payload.url && payload.localDir) throw new Error("use either url or localDir");
+        } catch (error) {
+          activeJob = null;
+          throw error;
+        }
         const job = {
           id: randomUUID(), status: "running", progress: 5, message: "Queued",
           error: null, reportId: null, startedAt: new Date().toISOString(),
