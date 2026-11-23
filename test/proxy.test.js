@@ -35,7 +35,7 @@ function proxyGet(proxy, target) {
     }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
-      response.on("end", () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks).toString("utf8") }));
     });
     request.on("error", reject);
     request.end();
@@ -138,6 +138,88 @@ test("the validating proxy resolves a hostname once and refuses the answer it wo
   } finally {
     fixture.server.off("request", record);
     await closed.close();
+    await open.close();
+  }
+});
+
+test("the proxy hands a redirect back unfollowed and re-resolves on each followed hop", async () => {
+  const seen = [];
+  const record = (request) => seen.push(request.headers.host);
+  fixture.server.on("request", record);
+  const open = await startValidatingProxy({ policy: new UrlPolicy({ allowPrivate: true }) });
+  const guard = stubDns(["127.0.0.1"]);
+  try {
+    const origin = `http://origin.test:${fixture.port}`;
+    const first = await proxyGet(open, `${origin}/redirect`);
+    // The 3xx reaches the caller as-is: the proxy copies the status and headers verbatim and never
+    // reads `location`, so following it is a new proxy request rather than something it does.
+    assert.equal(first.status, 302);
+    assert.equal(first.headers.location, "/");
+    assert.equal(first.body, "", "no body is synthesised from the destination");
+    assert.equal(guard.calls(), 1, "the hop that produced the 3xx resolved once");
+
+    // Following that Location is the browser's next request, so it passes the policy again.
+    const second = await proxyGet(open, new URL(first.headers.location, `${origin}/redirect`).href);
+    assert.equal(second.status, 200);
+    assert.match(second.body, /Controlled audit fixture/);
+    assert.equal(guard.calls(), 2, "the followed hop re-entered policy.resolve exactly once");
+
+    const moved = await proxyGet(open, `${origin}/moved-308`);
+    assert.equal(moved.status, 308);
+    assert.equal(moved.headers.location, "/");
+    assert.equal(guard.calls(), 3, "a permanent redirect is passed through on the same per-request gate");
+    assert.deepEqual(seen, [
+      `origin.test:${fixture.port}`,
+      `origin.test:${fixture.port}`,
+      `origin.test:${fixture.port}`
+    ], "every hop reached the fixture as its own request");
+  } finally {
+    guard.restore();
+    fixture.server.off("request", record);
+    await open.close();
+  }
+});
+
+test("a redirect hop whose hostname resolves to a private address is refused with the resolve-time error", async () => {
+  const seen = [];
+  const record = (request) => seen.push(request.headers.host);
+  fixture.server.on("request", record);
+  const open = await startValidatingProxy({ policy: new UrlPolicy({ allowPrivate: true }) });
+  const strict = await startValidatingProxy({ policy: new UrlPolicy() });
+  const guard = stubDns(["127.0.0.1"]);
+  try {
+    // Take the hop from a real 3xx that came through the proxy, so the URL tested below is the
+    // Location the proxy actually handed the browser rather than one written by hand.
+    const redirecting = `http://hop.test:${fixture.port}/redirect`;
+    const first = await proxyGet(open, redirecting);
+    assert.equal(first.status, 302);
+    const hop = new URL(first.headers.location, redirecting).href;
+    assert.equal(hop, `http://hop.test:${fixture.port}/`);
+    const reachedBefore = seen.length;
+    const resolutions = guard.calls();
+
+    // The gate the browser's follow-up request hits. It is the resolve-time one and not the
+    // connection-time one: the proxy validates the address it then connects to, so a refused hop
+    // is refused before any socket exists rather than by the socket's own lookup.
+    await assert.rejects(
+      () => new UrlPolicy().resolve(hop),
+      {
+        name: "UrlPolicyError",
+        code: "PRIVATE_ADDRESS",
+        message: "hostname resolves to a blocked address: 127.0.0.1"
+      }
+    );
+    assert.equal(guard.calls(), resolutions + 1);
+
+    const refused = await proxyGet(strict, hop);
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body, "blocked by Inspector URL policy: hostname resolves to a blocked address: 127.0.0.1");
+    assert.equal(guard.calls(), resolutions + 2, "the refused hop resolved exactly once");
+    assert.deepEqual(seen.slice(reachedBefore), [], "no request reached the private destination");
+  } finally {
+    guard.restore();
+    fixture.server.off("request", record);
+    await strict.close();
     await open.close();
   }
 });
