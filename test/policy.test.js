@@ -81,9 +81,17 @@ test("response size and timeout limits fail closed", async () => {
     () => requestSafe(new URL("/huge", fixture.url).href, { policy: local, maxBytes }),
     { name: "UrlPolicyError", code: "RESPONSE_TOO_LARGE", message: `response exceeds ${maxBytes} bytes` }
   );
+  // The fixture answers /slow after 1200 ms, so a guard that enforced its own default instead of the
+  // timeoutMs it was given would return on the fixture's clock: bound the wait well under that.
+  const startedAt = performance.now();
   await assert.rejects(
     () => requestSafe(new URL("/slow", fixture.url).href, { policy: local, timeoutMs: 100 }),
     { name: "UrlPolicyError", code: "TIMEOUT", message: "request timed out" }
+  );
+  const elapsedMs = performance.now() - startedAt;
+  assert.ok(
+    elapsedMs < 600,
+    `a 100 ms timeout must fire well under the fixture's 1200 ms response, took ${elapsedMs.toFixed(1)} ms`
   );
 });
 
