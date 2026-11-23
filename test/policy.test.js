@@ -149,6 +149,22 @@ test("requestSafe returns an accepted status whose Location is present but empty
   assert.equal(result.bytes, Buffer.byteLength("empty location"));
 });
 
+test("requestSafe refuses a whitespace-only Location as if it were absent", async () => {
+  const local = new UrlPolicy({ allowPrivate: true });
+  const requested = new URL("/blank-location", fixture.url).href;
+  const result = await requestSafe(requested, { policy: local });
+  // The fixture sends `Location: " "`, but the HTTP parser strips optional whitespace from field
+  // values, so the guard is handed "" - the falsy value this gate already refuses. Measured:
+  // zero hops, status 302, body intact. A gate that rejected only `undefined` would follow it,
+  // and `new URL("", current)` is the current URL, so it would loop until the budget ran out.
+  assert.deepEqual(result.redirects, []);
+  assert.equal(result.url, requested);
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.location, "", "the parser trimmed the blank value to empty");
+  assert.equal(result.body.toString(), "blank location");
+  assert.equal(result.bytes, Buffer.byteLength("blank location"));
+});
+
 test("requestSafe rejects a redirect into a metadata endpoint", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
   await assert.rejects(

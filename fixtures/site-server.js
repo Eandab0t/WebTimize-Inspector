@@ -116,6 +116,11 @@ export function createFixtureServer({ host = "127.0.0.1", port = 0 } = {}) {
       const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/</loc></url><url><loc>${base}/docs/</loc></url><url><loc>${base}/crawl/</loc></url><url><loc>${base}/private/</loc></url></urlset>`;
       return send(response, 200, body, { "content-type": "application/xml; charset=utf-8" });
     }
+    // Sent as a whitespace-only Location. HTTP parsers strip optional whitespace from field values,
+    // so the guard is handed "" for it - the case below - and must refuse it, not build a self-hop.
+    if (url.pathname === "/blank-location") {
+      return send(response, 302, "blank location", { location: " ", "content-type": "text/plain; charset=utf-8" });
+    }
     // A Location that is present but empty: `!location` must refuse it like an absent header,
     // because `new URL("", current)` resolves to the current URL and the loop would re-request it.
     if (url.pathname === "/empty-location") {
