@@ -98,6 +98,28 @@ test("requestSafe resolves each relative redirect against the hop that sent it",
   );
 });
 
+test("requestSafe follows every status in its set and returns the rest as-is", async () => {
+  const local = new UrlPolicy({ allowPrivate: true });
+  // 308 shares 302's bodyless-GET behaviour, so it must be followed and recorded like any other
+  // hop in the set rather than returned to the caller as a response.
+  const moved = await requestSafe(new URL("/moved-308", fixture.url).href, { policy: local });
+  assert.deepEqual(moved.redirects, [
+    { url: new URL("/moved-308", fixture.url).href, status: 308, location: fixture.url }
+  ]);
+  assert.equal(moved.url, fixture.url);
+  assert.equal(moved.status, 200);
+  assert.match(moved.body.toString(), /Controlled audit fixture/);
+
+  // 304 is outside the set, so it is the response - even though it names a Location, which is what
+  // separates "this status is not followed" from "there was nothing to follow".
+  const notModified = await requestSafe(new URL("/not-modified", fixture.url).href, { policy: local });
+  assert.deepEqual(notModified.redirects, []);
+  assert.equal(notModified.url, new URL("/not-modified", fixture.url).href);
+  assert.equal(notModified.status, 304);
+  assert.equal(notModified.body.length, 0);
+  assert.equal(notModified.headers.location, "/", "the header is passed through untouched");
+});
+
 test("requestSafe rejects a redirect into a metadata endpoint", async () => {
   const local = new UrlPolicy({ allowPrivate: true });
   await assert.rejects(

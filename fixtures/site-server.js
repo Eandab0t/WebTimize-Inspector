@@ -116,6 +116,18 @@ export function createFixtureServer({ host = "127.0.0.1", port = 0 } = {}) {
       const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/</loc></url><url><loc>${base}/docs/</loc></url><url><loc>${base}/crawl/</loc></url><url><loc>${base}/private/</loc></url></urlset>`;
       return send(response, 200, body, { "content-type": "application/xml; charset=utf-8" });
     }
+    if (url.pathname === "/moved-308") {
+      response.writeHead(308, { location: "/" });
+      response.end();
+      return;
+    }
+    // 304 is outside the followed set, and it carries a Location header so a widened set would
+    // follow it - which is how the test tells "status gating" from "no Location to follow".
+    if (url.pathname === "/not-modified") {
+      response.writeHead(304, { location: "/" });
+      response.end();
+      return;
+    }
     // Two hops whose Location values are relative to the hop that sent them: `/docs/start` names
     // "next-step.html" (a sibling under the same subpath) and that hop names "../" (back to the
     // root). Resolving either against the scan's base URL instead of the current hop lands elsewhere.
