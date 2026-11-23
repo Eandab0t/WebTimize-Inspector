@@ -190,10 +190,12 @@ test("response size and timeout limits fail closed", async () => {
     { name: "UrlPolicyError", code: "TIMEOUT", message: "request timed out" }
   );
   const elapsedMs = performance.now() - startedAt;
-  assert.ok(
-    elapsedMs < 600,
-    `a 100 ms timeout must fire well under the fixture's 1200 ms response, took ${elapsedMs.toFixed(1)} ms`
-  );
+  // Measured over 10 runs of this request (Node 24.19.0, Windows): min 102.2 / median 104.4 /
+  // max 109.9 ms against the configured 100 ms. Both ends are asserted: timers never fire early, so
+  // the floor only catches a guard that used a shorter budget, and the ceiling is ~2.7x the measured
+  // worst case while still failing a timeout that fires at 500 ms or near the 1200 ms fixture reply.
+  assert.ok(elapsedMs >= 90, `a 100 ms timeout must not fire before its budget, took ${elapsedMs.toFixed(1)} ms`);
+  assert.ok(elapsedMs < 300, `a 100 ms timeout must fire near its budget, took ${elapsedMs.toFixed(1)} ms`);
 });
 
 test("the default policy rejects a local fixture before a browser is launched", async () => {
