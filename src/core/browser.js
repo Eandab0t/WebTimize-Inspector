@@ -70,6 +70,30 @@ const INIT_PERFORMANCE = () => {
   Object.defineProperty(window, "__webtimPerf", { value: state, configurable: true });
 };
 
+// Inspector does not use WebRTC. More importantly, ICE/STUN traffic is not an HTTP(S) request and
+// cannot be governed by the validating HTTP/CONNECT proxy below. This init script runs before page
+// code in every document and frame, so an audited page cannot create a peer connection that sends
+// direct UDP traffic to a private address. Dedicated workers do not expose RTCPeerConnection in
+// the supported Chrome runtime; the regression test covers the network effect, not just the API.
+const DISABLE_WEBRTC = () => {
+  const disabled = function WebTimizeWebRtcDisabled() {
+    throw new DOMException("WebRTC is disabled during Inspector scans", "NotAllowedError");
+  };
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"]) {
+    try {
+      Object.defineProperty(globalThis, name, {
+        configurable: false,
+        enumerable: false,
+        writable: false,
+        value: disabled
+      });
+    } catch {
+      // A browser that cannot redefine the constructor still gets the explicit assignment attempt.
+      try { globalThis[name] = disabled; } catch {}
+    }
+  }
+};
+
 const READ_PAGE = () => {
   const text = (element) => (element?.textContent || "").trim().replace(/\s+/g, " ");
   const meta = (selector) => document.querySelector(selector)?.getAttribute("content") || null;
@@ -209,6 +233,7 @@ export async function auditBrowser({
         serviceWorkers: "block",
         acceptDownloads: false
       });
+      await context.addInitScript(DISABLE_WEBRTC);
       const page = await context.newPage();
       const consoleMessages = [];
       const pageErrors = [];

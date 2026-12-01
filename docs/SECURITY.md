@@ -66,12 +66,12 @@ Residual limitations:
   request budget and per-scan pacing still bound the crawl.
 - `CONNECT` tunnels do not receive the proxy's HTTP response-byte cap.
 - Service-worker blocking changes site behavior and should be listed when interpreting findings.
-- WebRTC ICE/STUN traffic is neither an HTTP(S) request nor an HTTP `CONNECT` tunnel. A local
-  regression probe confirmed that a scanned page can send STUN datagrams directly to a loopback
-  listener without a corresponding validating-proxy request. Do not scan an untrusted target on a
-  machine whose private network must be protected solely by Inspector. Use an operating-system
-  firewall or network namespace that blocks direct browser egress, and keep this limitation in
-  release verification until a supported browser control is proven to cover it.
+- WebRTC ICE/STUN traffic is neither an HTTP(S) request nor an HTTP `CONNECT` tunnel. Inspector
+  replaces the page-frame WebRTC peer-connection constructors before target code runs, because it
+  does not need WebRTC for an audit. The browser regression starts a loopback UDP listener, serves
+  a page that tries to use it as a STUN server, and asserts that no packet arrives. This is a
+  browser-level control, not an operating-system firewall: keep Chrome patched and use OS-level
+  network isolation as defense in depth when scanning hostile targets.
 
 ## Dashboard protections
 
@@ -110,7 +110,7 @@ header is not labelled a vulnerability; it is labelled a configuration observati
 | --- | --- | --- |
 | SSRF through target URL | Reduced, tested | Deny lists, DNS resolution, connection lookup, explicit redirect validation |
 | Browser DNS rebinding | Reduced, not eliminated as an OS guarantee | Chrome uses a loopback validating proxy that resolves and pins the validated address; the proxy is still application software, not a firewall/namespace |
-| WebRTC transport outside the validating proxy | Confirmed residual risk | ICE/STUN datagrams can bypass the HTTP/CONNECT proxy; use operating-system network isolation for untrusted targets |
+| WebRTC transport outside the validating proxy | Reduced, regression-tested | Inspector disables page-frame peer connections before target code can start ICE/STUN; OS network isolation remains defense in depth for hostile targets |
 | Malicious page content in report | Reduced | DOM text is output as text and HTML-escaped; no page scripts execute in the dashboard |
 | Dashboard DNS rebinding | Reduced, tested | Every route rejects a request whose `Host` is not a loopback literal (`127.0.0.1`, `localhost`, `[::1]`) on the real listening port, answering 403 before the token-bearing page is served; the per-process token and same-origin mutation check remain as second controls |
 | Dashboard CSRF | Reduced | Token plus same-origin mutation checks |

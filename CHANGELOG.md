@@ -25,11 +25,11 @@
 
 ### Fixed
 
-- **Browser network-boundary disclosure**: the validating proxy and Playwright route guard cover
-  HTTP(S), but not WebRTC ICE/STUN transport. A loopback regression probe confirmed that a scanned
-  page can send a STUN datagram without a proxy request. The security documentation now treats
-  WebRTC as a confirmed residual risk and requires operating-system network isolation for
-  untrusted targets; no unverified Chrome switch is presented as a fix.
+- **WebRTC browser egress**: ICE/STUN traffic is not an HTTP(S) request and could bypass the
+  validating proxy. Inspector now disables page-frame peer-connection constructors before audited
+  code runs. The browser regression serves a page that attempts a loopback STUN probe and proves
+  no UDP packet arrives; operating-system network isolation remains defense in depth for hostile
+  targets.
 - **`verify` on an unsupported digest contract**: `hash_algorithm` and `hash_length` were treated as
   documentation and never read, so a manifest declaring `sha384` or a 128-character name hash was
   accepted and reported `Verified 0/0 assets; 0 failure(s).` or one digest failure per asset. `verify`

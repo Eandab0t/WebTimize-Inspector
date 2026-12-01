@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -63,6 +64,45 @@ test("the browser request guard blocks an SSRF metadata subresource", async () =
   });
   assert.ok(report.findings.some((finding) => finding.ruleId === "reliability.blocked-by-policy"));
   assert.match(report.findings.find((finding) => finding.ruleId === "reliability.blocked-by-policy").evidence, /169\.254\.169\.254/);
+});
+
+test("the browser cannot send WebRTC STUN traffic outside the validating proxy", async () => {
+  const udp = dgram.createSocket("udp4");
+  let packets = 0;
+  udp.on("message", () => { packets += 1; });
+  await new Promise((resolve, reject) => {
+    udp.once("error", reject);
+    udp.bind(0, "127.0.0.1", resolve);
+  });
+  const stunPort = udp.address().port;
+  const host = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><script>
+      (async () => { try {
+        const peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${stunPort}" }] });
+        peer.createDataChannel("probe");
+        await peer.setLocalDescription(await peer.createOffer());
+      } catch (error) {
+        document.body.textContent = error.name;
+      } })();
+    </script>`);
+  });
+  await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
+  try {
+    const report = await runScan({
+      url: `http://127.0.0.1:${host.address().port}/`,
+      allowPrivate: true,
+      categories: ["reliability"],
+      runs: 1
+    });
+    assert.equal(report.status, "complete");
+    assert.equal(packets, 0, "a scanned page must not send a direct STUN packet");
+    assert.equal(report.environment.networkBoundary.mode, "validating-proxy");
+  } finally {
+    host.closeAllConnections();
+    await new Promise((resolve) => host.close(resolve));
+    await new Promise((resolve) => udp.close(resolve));
+  }
 });
 
 test("the default policy rejects a local target", async () => {
