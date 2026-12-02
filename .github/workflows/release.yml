@@ -58,13 +58,43 @@ jobs:
       - name: Write package checksums
         run: sha256sum dist/*.tgz > dist/SHA256SUMS
 
-      - name: Smoke-test packed CLI
+      - name: Smoke-test packed CLI and dashboard
         run: |
           archive=$(realpath "$(find dist -maxdepth 1 -name '*.tgz' -print -quit)")
           smoke_dir=$(mktemp -d)
-          trap 'rm -rf "$smoke_dir"' EXIT
+          dashboard_pid=""
+          trap 'if [ -n "$dashboard_pid" ]; then kill "$dashboard_pid" 2>/dev/null || true; fi; rm -rf "$smoke_dir"' EXIT
           npm install --ignore-scripts --prefix "$smoke_dir" "$archive"
           "$smoke_dir/node_modules/.bin/webtim-inspector" --help
+
+          # --help never touches the dashboard path, so start the packaged dashboard on an
+          # ephemeral loopback port and fetch its page. A tarball that drops public/ or breaks
+          # the dashboard import fails here instead of shipping.
+          log="$smoke_dir/dashboard.log"
+          "$smoke_dir/node_modules/.bin/webtim-inspector" dashboard --port 0 >"$log" 2>&1 &
+          dashboard_pid=$!
+          url=""
+          for _ in $(seq 1 100); do
+            url=$(grep -o 'http://127\.0\.0\.1:[0-9]*' "$log" | head -1 || true)
+            [ -n "$url" ] && break
+            kill -0 "$dashboard_pid" 2>/dev/null || break
+            sleep 0.1
+          done
+          if [ -z "$url" ]; then
+            echo "::error::packed dashboard did not report a loopback URL within 10s"
+            cat "$log"
+            exit 1
+          fi
+          status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url/" || true)
+          if [ "$status" != "200" ]; then
+            echo "::error::packed dashboard at $url/ answered HTTP ${status:-<no response>}, expected 200"
+            cat "$log"
+            exit 1
+          fi
+          echo "packed dashboard served / with HTTP 200 at $url"
+          kill "$dashboard_pid" 2>/dev/null || true
+          wait "$dashboard_pid" 2>/dev/null || true
+          dashboard_pid=""
 
       - name: Upload release artifacts
         env:
