@@ -98,6 +98,23 @@ test("CLI scans a local project and writes JSON and HTML without starting a brow
   assert.match(await fs.readFile(html, "utf8"), /WebTimize Inspector/);
 });
 
+test("CLI scan writes the requested screenshot and names it in the report", async () => {
+  const json = path.join(temp, "screenshot-report.json");
+  // A nested target also proves the capture creates its own directory.
+  const png = path.join(temp, "evidence", "page.png");
+  const result = await run([
+    "scan", "--local-dir", path.join(root, "fixtures", "local-site"),
+    "--categories", "performance", "--json", json, "--screenshot", png, "--quiet"
+  ]);
+  assert.equal(result.stdout, "");
+  const report = JSON.parse(await fs.readFile(json, "utf8"));
+  assert.equal(report.status, "complete");
+  assert.equal(report.evidence.screenshot, png, "the report names the file the CLI was asked to write");
+  const bytes = await fs.readFile(png);
+  assert.equal(bytes.subarray(1, 4).toString("ascii"), "PNG");
+  assert.ok(bytes.length > 1000, "the screenshot is a real capture, not an empty file");
+});
+
 test("CLI compare reports new and absent findings", async () => {
   const before = path.join(temp, "before.json");
   const after = path.join(temp, "after.json");
