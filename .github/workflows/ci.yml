@@ -33,3 +33,13 @@ jobs:
         run: npm test
       - name: Validate package boundary
         run: npm pack --dry-run
+
+      - name: Smoke-test packed CLI
+        run: |
+          mkdir -p dist
+          npm pack --ignore-scripts --pack-destination dist
+          archive=$(find dist -maxdepth 1 -name '*.tgz' -print -quit)
+          smoke_dir=$(mktemp -d)
+          trap 'rm -rf "$smoke_dir"' EXIT
+          npm install --ignore-scripts --prefix "$smoke_dir" "$archive"
+          "$smoke_dir/node_modules/.bin/webtim-inspector" --help
