@@ -194,7 +194,8 @@ The suite uses Node's built-in test runner and includes:
 - dashboard token, same-origin, real local-scan, site-crawl and cancellation tests.
 
 Run `npm test` for the current suite; it must report 0 failures. Browser scans use the installed
-Chrome 157.0.8103.39 on Windows. See [docs/BROWSER-VALIDATION.md](docs/BROWSER-VALIDATION.md).
+Chrome on Windows; the exact browser version is recorded with each validation run. See
+[docs/BROWSER-VALIDATION.md](docs/BROWSER-VALIDATION.md).
 
 ## Documentation
 
