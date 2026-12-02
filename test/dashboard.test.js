@@ -129,6 +129,61 @@ test("dashboard accepts a bounded site crawl and exposes its page coverage", asy
   }
 });
 
+test("dashboard compares two crawl reports page by page", async () => {
+  const dashboard = await startDashboard({ port: 0 });
+  const base = dashboard.url;
+  const read = { "x-inspector-token": dashboard.token };
+  const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: base };
+  const crawl = async (maxPages) => {
+    const response = await fetch(`${base}/api/scan`, {
+      method: "POST",
+      headers: mutation,
+      body: JSON.stringify({
+        localDir: path.resolve("fixtures/local-site"),
+        categories: ["security"],
+        crawl: true,
+        maxPages,
+        maxDepth: 2
+      })
+    });
+    assert.equal(response.status, 202);
+    const { id } = await response.json();
+    const body = await waitForScan(base, dashboard.token, id);
+    assert.equal(body.job.status, "done");
+    return body.report;
+  };
+  try {
+    // The second crawl is capped at one page, so it never audits the linked /docs/ page. The
+    // comparison must use the crawl branch (per-page fields and its caveat) instead of silently
+    // comparing the two reports as single pages.
+    const before = await crawl(2);
+    const after = await crawl(1);
+    assert.equal(before.crawl.pages.length, 2);
+    assert.equal(after.crawl.pages.length, 1);
+
+    const response = await fetch(`${base}/api/compare?before=${before.scanId}&after=${after.scanId}`, { headers: read });
+    assert.equal(response.status, 200);
+    const comparison = await response.json();
+    assert.match(comparison.caveat, /pages absent from the second crawl are listed separately/);
+    assert.deepEqual(comparison.notScanned.map((page) => new URL(page).pathname), ["/docs/"]);
+    assert.ok(comparison.noLongerAffected.length > 0, "findings that lost the skipped page are listed");
+    assert.deepEqual(
+      [...new Set(comparison.noLongerAffected.flatMap((finding) => finding.pages.map((page) => new URL(page).pathname)))],
+      ["/docs/"]
+    );
+    // Those findings still exist on the page the second crawl audited, so they must not be read as
+    // resolved merely because the page that carried them was skipped.
+    const persistentRules = new Set(comparison.persistent.map((finding) => finding.ruleId));
+    for (const finding of comparison.noLongerAffected) assert.ok(persistentRules.has(finding.ruleId), finding.ruleId);
+    assert.equal(comparison.persistent.length, after.findings.length);
+    assert.equal(comparison.resolved.length, 0);
+    assert.equal(comparison.added.length, 0);
+    assert.equal(comparison.newlyAffected.length, 0);
+  } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+  }
+});
+
 test("dashboard cancellation stops a running crawl and saves a partial report", async () => {
   const dashboard = await startDashboard({ port: 0 });
   const headers = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: dashboard.url };
