@@ -216,6 +216,55 @@ test("dashboard cancellation stops a running crawl and saves a partial report", 
     await new Promise((resolve) => dashboard.server.close(resolve));
   }
 });
+test("cancelling a finished scan leaves it done and an unknown id is a 404", async () => {
+  const dashboard = await startDashboard({ port: 0 });
+  const base = dashboard.url;
+  const read = { "x-inspector-token": dashboard.token };
+  const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: base };
+  try {
+    const response = await fetch(`${base}/api/scan`, {
+      method: "POST",
+      headers: mutation,
+      body: JSON.stringify({ localDir: path.resolve("fixtures/local-site"), categories: ["security"], runs: 1 })
+    });
+    assert.equal(response.status, 202);
+    const { id } = await response.json();
+    const finished = await waitForScan(base, dashboard.token, id);
+    assert.equal(finished.job.status, "done");
+    const before = await (await fetch(`${base}/api/scans`, { headers: read })).json();
+
+    // The handler only messages and aborts a running job; a finished one keeps every field.
+    const cancel = await fetch(`${base}/api/scans/${id}/cancel`, { method: "POST", headers: mutation, body: "{}" });
+    assert.equal(cancel.status, 202);
+    const cancelled = (await cancel.json()).job;
+    assert.equal(cancelled.status, "done", "a finished scan must not be marked cancelled");
+    assert.equal(cancelled.message, finished.job.message);
+    assert.equal(cancelled.reportId, finished.job.reportId);
+    assert.equal(cancelled.progress, 100);
+
+    // A second cancel is still a no-op, not a restart or a second job.
+    const again = await fetch(`${base}/api/scans/${id}/cancel`, { method: "POST", headers: mutation, body: "{}" });
+    assert.equal(again.status, 202);
+    assert.equal((await again.json()).job.status, "done");
+    const later = await (await fetch(`${base}/api/scans/${id}`, { headers: read })).json();
+    assert.equal(later.job.status, "done");
+    assert.equal(later.job.reportId, finished.job.reportId);
+
+    const unknown = await fetch(`${base}/api/scans/00000000-0000-0000-0000-000000000000/cancel`, {
+      method: "POST",
+      headers: mutation,
+      body: "{}"
+    });
+    assert.equal(unknown.status, 404);
+    assert.deepEqual(await unknown.json(), { error: "scan not found" });
+
+    const after = await (await fetch(`${base}/api/scans`, { headers: read })).json();
+    assert.equal(after.scans.length, before.scans.length, "neither cancel may create a job");
+  } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+  }
+});
+
 function sendWithHost(port, host, { path = "/", method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     const request = http.request(
