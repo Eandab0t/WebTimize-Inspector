@@ -59,7 +59,7 @@ jobs:
 
       - name: Smoke-test packed CLI
         run: |
-          archive=$(find dist -maxdepth 1 -name '*.tgz' -print -quit)
+          archive=$(realpath "$(find dist -maxdepth 1 -name '*.tgz' -print -quit)")
           smoke_dir=$(mktemp -d)
           trap 'rm -rf "$smoke_dir"' EXIT
           npm install --ignore-scripts --prefix "$smoke_dir" "$archive"
