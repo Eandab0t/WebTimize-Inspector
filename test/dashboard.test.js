@@ -371,32 +371,32 @@ test("dashboard refuses a second scan while one is still running", async () => {
   }
 });
 
-// A POST /api/scan whose body is deliberately left half-written, so the server's `for await` over
-// the request stream stays parked while another request is sent.
-function slowScanPost(origin, token, bodyText) {
+// A POST /api/scan whose body is written but never ended, so the server's `for await` over the
+// request stream stays parked while another request is sent.
+function slowScanPost(url, token, body) {
   let finish;
   let abort;
   const response = new Promise((resolve, reject) => {
     const request = http.request({
       host: "127.0.0.1",
-      port: Number(origin.port),
+      port: Number(url.port),
       path: "/api/scan",
       method: "POST",
-      headers: { "content-type": "application/json", "x-inspector-token": token, origin: origin.origin }
+      headers: { "content-type": "application/json", "x-inspector-token": token, origin: url.origin }
     }, (res) => {
       let text = "";
       res.on("data", (chunk) => { text += chunk; });
       res.on("end", () => resolve({ status: res.statusCode, text }));
     });
     request.on("error", reject);
-    const half = Math.floor(bodyText.length / 2);
-    finish = () => request.end(bodyText.slice(half));
-    // Teardown for a failed assertion: a parked request would otherwise hold the server open and
-    // turn one failed expectation into a hung runner.
+    // The request reaches the server only once `end` is called; until then its body stream stays
+    // open. `abort` is the teardown for a failed assertion: a parked request would otherwise hold
+    // the server open and turn one failed expectation into a hung runner.
+    finish = () => request.end();
     abort = () => request.destroy();
-    request.write(bodyText.slice(0, half));
+    request.write(body);
   });
-  return { response, finish: () => finish(), abort: () => abort() };
+  return { response, finish, abort };
 }
 
 test("dashboard reserves its single scan slot before reading the request body", async () => {
@@ -430,24 +430,19 @@ test("dashboard reserves its single scan slot before reading the request body", 
     crawl: true, maxPages: 25, maxDepth: 2
   };
   let slow = null;
-  let strayId = null;
   try {
     const before = (await (await fetch(`${origin}/api/scans`, { headers: read })).json())
       .scans.map((entry) => entry.scanId);
 
     // Two small bodies sent back to back do not reproduce the race: Node buffers both and runs the
     // first handler to completion before it starts the second, so the slot is never observably
-    // empty. It is empty only while a body is still arriving, so the first request is streamed in
-    // two halves and the second is sent while the first half is parked in `for await`.
-    const bodyText = JSON.stringify(crawlBody);
-    slow = slowScanPost(new URL(origin), dashboard.token, bodyText);
+    // empty. It is empty only while a body is still arriving, so the first request keeps its body
+    // stream open and the second is sent while the first is parked in `for await`.
+    slow = slowScanPost(new URL(origin), dashboard.token, JSON.stringify(crawlBody));
     await new Promise((resolve) => setTimeout(resolve, 50));
     const during = await post(crawlBody);
-    const duringBody = await during.json();
     assert.equal(during.status, 429, "a request whose body is still arriving must already hold the slot");
-    assert.deepEqual(duringBody, { error: "another scan is running; wait for it to finish" });
-    // Only set when the reservation regressed, so the teardown below can stop the runaway crawl.
-    strayId = duringBody.id ?? null;
+    assert.deepEqual(await during.json(), { error: "another scan is running; wait for it to finish" });
     slow.finish();
     const streamed = await slow.response;
     assert.equal(streamed.status, 202, "the request that owns the slot must still start once its body lands");
@@ -471,12 +466,9 @@ test("dashboard reserves its single scan slot before reading the request body", 
     const { id: secondId } = await accepted.json();
     await settle(secondId);
   } finally {
-    if (strayId) {
-      await fetch(`${origin}/api/scans/${strayId}/cancel`, {
-        method: "POST", headers: mutation, body: "{}"
-      }).catch(() => {});
-      await settle(strayId).catch(() => {});
-    }
+    // The assertion above throws before `finish` when the reservation regresses, so the parked
+    // request is what would keep the server open; drop the socket, not a job that it can no longer
+    // have refused.
     slow?.abort();
     await new Promise((resolve) => dashboard.server.close(resolve));
   }
