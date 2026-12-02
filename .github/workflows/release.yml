@@ -57,6 +57,14 @@ jobs:
       - name: Write package checksums
         run: sha256sum dist/*.tgz > dist/SHA256SUMS
 
+      - name: Smoke-test packed CLI
+        run: |
+          archive=$(find dist -maxdepth 1 -name '*.tgz' -print -quit)
+          smoke_dir=$(mktemp -d)
+          trap 'rm -rf "$smoke_dir"' EXIT
+          npm install --ignore-scripts --prefix "$smoke_dir" "$archive"
+          "$smoke_dir/node_modules/.bin/webtim-inspector" --help
+
       - name: Upload release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
