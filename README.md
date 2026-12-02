@@ -234,3 +234,5 @@ is under `fixtures/`; it is intentionally imperfect and is safe to run locally.
 WebTimize Inspector is released under the MIT License. See [LICENSE](LICENSE).
 Third-party packages retain their upstream licenses; see
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for test, evidence-handling and release rules.
