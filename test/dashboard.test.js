@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
@@ -61,6 +62,10 @@ test("dashboard is loopback-only, token-protected and returns a real local scan"
     assert.equal(report.status, 200);
     assert.match(report.headers.get("content-type"), /application\/json/);
     assert.equal((await report.json()).scanId, body.report.scanId);
+
+    // The report lives in this process for the session. Nothing reads the old on-disk archive,
+    // so a scan must not add another file to the ignored directory.
+    assert.equal(fs.existsSync(path.join("__development", "reports", `${body.report.scanId}.json`)), false);
 
     // The HTML route serves the standalone report, which styles itself with an inline <style>
     // block. A policy that only allows same-origin stylesheets strips it, so the document's own

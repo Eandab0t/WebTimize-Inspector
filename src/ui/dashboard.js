@@ -10,7 +10,6 @@ import { createStaticServer } from "../core/local-server.js";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const PUBLIC = path.join(ROOT, "public");
-const REPORTS = path.join(ROOT, "__development", "reports");
 const EVIDENCE = path.join(ROOT, "__development", "experiments", "dashboard-evidence");
 const TOKEN = randomUUID().replaceAll("-", "");
 const HTML = (await fs.readFile(path.join(PUBLIC, "index.html"), "utf8")).replaceAll("__TOKEN__", TOKEN);
@@ -94,12 +93,6 @@ async function readJson(request) {
   }
 }
 
-async function saveReport(report) {
-  await fs.mkdir(REPORTS, { recursive: true });
-  await fs.writeFile(path.join(REPORTS, `${report.scanId}.json`), `${JSON.stringify(report, null, 2)}\n`);
-  reports.set(report.scanId, report);
-}
-
 async function executeJob(job, payload, onDone) {
   let fixture = null;
   try {
@@ -149,8 +142,8 @@ async function executeJob(job, payload, onDone) {
       maxTotalBytes: payload.maxTotalBytes
     }) : await runScan({ ...common, screenshotPath: path.join(EVIDENCE, `${job.id}.png`) });
     job.progress = 95;
-    job.message = "Writing report";
-    await saveReport(report);
+    job.message = "Finalizing report";
+    reports.set(report.scanId, report);
     job.status = job.controller.signal.aborted ? "cancelled" : "done";
     job.progress = 100;
     job.message = job.status === "cancelled" ? "Scan cancelled; partial report saved" : "Scan complete";
