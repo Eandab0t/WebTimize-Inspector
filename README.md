@@ -236,3 +236,4 @@ Third-party packages retain their upstream licenses; see
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for test, evidence-handling and release rules.
+See [SECURITY.md](SECURITY.md) for private vulnerability-reporting guidance.
