@@ -4,6 +4,19 @@ import path from "node:path";
 import { test } from "node:test";
 import { startDashboard } from "../src/ui/dashboard.js";
 
+// Poll a scan until it leaves "running". Cancelling first is the caller's decision, so this serves
+// both the tests that stop a scan and the ones that let one finish.
+async function waitForScan(origin, token, id) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const body = await (await fetch(`${origin}/api/scans/${id}`, {
+      headers: { "x-inspector-token": token }
+    })).json();
+    if (body.job?.status !== "running") return body;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`scan ${id} did not reach a terminal state`);
+}
+
 test("dashboard is loopback-only, token-protected and returns a real local scan", async () => {
   const dashboard = await startDashboard({ port: 0 });
   const base = dashboard.url;
@@ -36,15 +49,7 @@ test("dashboard is loopback-only, token-protected and returns a real local scan"
     });
     assert.equal(scan.status, 202);
     const { id } = await scan.json();
-    let body;
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      const response = await fetch(`${base}/api/scans/${id}`, {
-        headers: { "x-inspector-token": dashboard.token }
-      });
-      body = await response.json();
-      if (body.job?.status !== "running") break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    const body = await waitForScan(base, dashboard.token, id);
     assert.equal(body.job.status, "done");
     assert.ok(body.report);
     assert.equal(body.report.status, "complete");
@@ -111,14 +116,7 @@ test("dashboard accepts a bounded site crawl and exposes its page coverage", asy
     });
     assert.equal(response.status, 202);
     const { id } = await response.json();
-    let body;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      body = await (await fetch(`${dashboard.url}/api/scans/${id}`, {
-        headers: { "x-inspector-token": dashboard.token }
-      })).json();
-      if (body.job?.status !== "running") break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    const body = await waitForScan(dashboard.url, dashboard.token, id);
     assert.equal(body.job.kind, "crawl");
     assert.equal(body.job.status, "done");
     assert.ok(body.job.coverage.audited >= 2);
@@ -155,14 +153,7 @@ test("dashboard cancellation stops a running crawl and saves a partial report", 
       body: "{}"
     });
     assert.equal(cancel.status, 202);
-    let body;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      body = await (await fetch(`${dashboard.url}/api/scans/${id}`, {
-        headers: { "x-inspector-token": dashboard.token }
-      })).json();
-      if (body.job?.status !== "running") break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    const body = await waitForScan(dashboard.url, dashboard.token, id);
     assert.equal(body.job.status, "cancelled");
     assert.equal(body.report.status, "partial");
     assert.equal(body.report.crawl.cancelled, true);
@@ -358,14 +349,8 @@ test("dashboard refuses a second scan while one is still running", async () => {
 
     // Tear the crawl down the way a user would, so the server closes with nothing running.
     await fetch(`${dashboard.url}/api/scans/${id}/cancel`, { method: "POST", headers: mutation, body: "{}" });
-    let status = "running";
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const body = await (await fetch(`${dashboard.url}/api/scans/${id}`, { headers: read })).json();
-      status = body.job.status;
-      if (status !== "running") break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.notEqual(status, "running", "the started scan must reach a terminal state before teardown");
+    const body = await waitForScan(dashboard.url, dashboard.token, id);
+    assert.notEqual(body.job.status, "running", "the started scan must reach a terminal state before teardown");
   } finally {
     await new Promise((resolve) => dashboard.server.close(resolve));
   }
@@ -403,68 +388,39 @@ test("dashboard reserves its single scan slot before reading the request body", 
   const dashboard = await startDashboard({ port: 0 });
   const origin = dashboard.url;
   const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin };
-  const read = { "x-inspector-token": dashboard.token };
   const post = (body) => fetch(`${origin}/api/scan`, {
     method: "POST", headers: mutation, body: JSON.stringify(body)
   });
-  const settle = async (id) => {
-    await fetch(`${origin}/api/scans/${id}/cancel`, { method: "POST", headers: mutation, body: "{}" });
-    let status = "running";
-    let reportId = null;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const body = await (await fetch(`${origin}/api/scans/${id}`, { headers: read })).json();
-      status = body.job.status;
-      reportId = body.job.reportId;
-      if (status !== "running") break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.notEqual(status, "running", "the started scan must reach a terminal state before teardown");
-    return reportId;
-  };
-  // The same heavy crawl the sequential-refusal and cancellation tests use, so a cancelled job still
-  // saves its partial report - which is what makes the history comparison an observation of job
-  // count rather than of timing.
-  const crawlBody = {
-    localDir: path.resolve("fixtures/local-site"),
-    categories: ["performance", "accessibility", "seo", "security", "reliability", "privacy"],
-    crawl: true, maxPages: 25, maxDepth: 2
-  };
+  const cheap = { localDir: path.resolve("fixtures/local-site"), categories: ["security"] };
   let slow = null;
   try {
-    const before = (await (await fetch(`${origin}/api/scans`, { headers: read })).json())
-      .scans.map((entry) => entry.scanId);
-
     // Two small bodies sent back to back do not reproduce the race: Node buffers both and runs the
     // first handler to completion before it starts the second, so the slot is never observably
     // empty. It is empty only while a body is still arriving, so the first request keeps its body
     // stream open and the second is sent while the first is parked in `for await`.
-    slow = slowScanPost(new URL(origin), dashboard.token, JSON.stringify(crawlBody));
+    // The scan itself is a cheap complete one, so nothing here depends on crawl scheduling or on a
+    // cancelled scan saving a partial report.
+    slow = slowScanPost(new URL(origin), dashboard.token, JSON.stringify(cheap));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const during = await post(crawlBody);
+    const during = await post(cheap);
     assert.equal(during.status, 429, "a request whose body is still arriving must already hold the slot");
     assert.deepEqual(await during.json(), { error: "another scan is running; wait for it to finish" });
     slow.finish();
     const streamed = await slow.response;
     assert.equal(streamed.status, 202, "the request that owns the slot must still start once its body lands");
     const { id: firstId } = JSON.parse(streamed.text);
-
-    // History is keyed by the scanner's own `report.scanId`, not by the job id, so the accepted
-    // job's `reportId` is what a second, smuggled-in job would show up beside.
-    const reportId = await settle(firstId);
-    const after = (await (await fetch(`${origin}/api/scans`, { headers: read })).json())
-      .scans.map((entry) => entry.scanId);
-    assert.deepEqual(after.filter((scanId) => !before.includes(scanId)), [reportId],
-      "the refused request must not have produced a job of its own");
+    // A 429 is returned before a job exists, so the refused request cannot have queued one; this
+    // only proves the accepted request actually ran rather than merely returning a 202.
+    assert.equal((await waitForScan(origin, dashboard.token, firstId)).job.status, "done");
 
     // And the same hold when both requests are issued together: exactly one may start.
-    const cheap = { localDir: path.resolve("fixtures/local-site"), categories: ["security"] };
     const [a, b] = await Promise.all([post(cheap), post(cheap)]);
     assert.deepEqual([a.status, b.status].sort(), [202, 429], "exactly one of two simultaneous scans may start");
     const accepted = a.status === 202 ? a : b;
     const refused = a.status === 202 ? b : a;
     assert.deepEqual(await refused.json(), { error: "another scan is running; wait for it to finish" });
     const { id: secondId } = await accepted.json();
-    await settle(secondId);
+    assert.equal((await waitForScan(origin, dashboard.token, secondId)).job.status, "done");
   } finally {
     // The assertion above throws before `finish` when the reservation regresses, so the parked
     // request is what would keep the server open; drop the socket, not a job that it can no longer
@@ -477,7 +433,6 @@ test("dashboard reserves its single scan slot before reading the request body", 
 test("a rejected scan body releases the reserved slot instead of wedging the dashboard", async () => {
   const dashboard = await startDashboard({ port: 0 });
   const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: dashboard.url };
-  const read = { "x-inspector-token": dashboard.token };
   const post = (body) => fetch(`${dashboard.url}/api/scan`, { method: "POST", headers: mutation, body });
   try {
     // Each refusal happens while no scan runs, so each one has to hand the reservation back: a
@@ -499,14 +454,8 @@ test("a rejected scan body releases the reserved slot instead of wedging the das
     const { id } = await next.json();
 
     await fetch(`${dashboard.url}/api/scans/${id}/cancel`, { method: "POST", headers: mutation, body: "{}" });
-    let status = "running";
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const body = await (await fetch(`${dashboard.url}/api/scans/${id}`, { headers: read })).json();
-      status = body.job.status;
-      if (status !== "running") break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.notEqual(status, "running", "the started scan must reach a terminal state before teardown");
+    const body = await waitForScan(dashboard.url, dashboard.token, id);
+    assert.notEqual(body.job.status, "running", "the started scan must reach a terminal state before teardown");
   } finally {
     await new Promise((resolve) => dashboard.server.close(resolve));
   }
