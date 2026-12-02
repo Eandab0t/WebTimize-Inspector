@@ -4,6 +4,9 @@
   "private": true,
   "license": "MIT",
   "description": "Local-first website auditing and diagnostics for WebTimize",
+  "bin": {
+    "webtim-inspector": "bin/inspector.js"
+  },
   "files": [
     "bin",
     "src",
