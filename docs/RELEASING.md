@@ -8,7 +8,9 @@ No release has been published yet. When the owner approves a release:
    (covered by `test/version.test.js`).
 3. Create an annotated tag matching the package version, e.g. `v0.1.0`.
 4. Publish a GitHub Release from that tag with notes from `CHANGELOG.md`.
-5. Do **not** publish to npm: `package.json` sets `"private": true`
+5. The release workflow tests, audits, packages and uploads the private CLI
+   tarball plus `SHA256SUMS` to that GitHub Release.
+6. Do **not** publish to npm: `package.json` sets `"private": true`
    and npm distribution requires separate owner approval.
 
 Never force-push, rewrite published tags, or delete the
