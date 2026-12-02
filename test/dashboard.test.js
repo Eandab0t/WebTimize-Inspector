@@ -310,6 +310,51 @@ test("dashboard serves its own assets and refuses unknown routes, invalid eviden
   }
 });
 
+test("dashboard serves a browser scan's screenshot and only when it was captured", async () => {
+  const dashboard = await startDashboard({ port: 0 });
+  const base = dashboard.url;
+  const read = { "x-inspector-token": dashboard.token };
+  const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: base };
+  const start = async (categories) => {
+    const response = await fetch(`${base}/api/scan`, {
+      method: "POST",
+      headers: mutation,
+      body: JSON.stringify({ localDir: path.resolve("fixtures/local-site"), categories, runs: 1 })
+    });
+    assert.equal(response.status, 202);
+    const { id } = await response.json();
+    return { id, body: await waitForScan(base, dashboard.token, id) };
+  };
+  try {
+    // A browser category is what makes the job capture a screenshot; the route has only ever been
+    // tested against its guards, so a scan whose evidence never appears would have passed.
+    const shot = await start(["performance"]);
+    assert.equal(shot.body.job.status, "done");
+    assert.equal(shot.body.report.status, "complete");
+    assert.ok(shot.body.report.evidence.screenshot, "a browser-backed scan records its screenshot");
+    assert.equal(path.basename(shot.body.report.evidence.screenshot), `${shot.id}.png`);
+
+    const evidence = await fetch(`${base}/api/evidence/${shot.id}.png`, { headers: read });
+    assert.equal(evidence.status, 200);
+    assert.equal(evidence.headers.get("content-type"), "image/png");
+    const bytes = Buffer.from(await evidence.arrayBuffer());
+    assert.equal(bytes.subarray(1, 4).toString("ascii"), "PNG");
+    assert.ok(bytes.length > 1000, "the route serves the captured file, not an empty body");
+
+    const unguarded = await fetch(`${base}/api/evidence/${shot.id}.png`);
+    assert.equal(unguarded.status, 403);
+
+    // Without a browser category the job never captures one, so its id must stay a 404 rather than
+    // serve another scan's file.
+    const plain = await start(["security"]);
+    assert.equal(plain.body.report.evidence.screenshot, null);
+    const missing = await fetch(`${base}/api/evidence/${plain.id}.png`, { headers: read });
+    assert.equal(missing.status, 404);
+  } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+  }
+});
+
 test("dashboard refuses a second scan while one is still running", async () => {
   const dashboard = await startDashboard({ port: 0 });
   const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: dashboard.url };
