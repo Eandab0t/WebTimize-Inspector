@@ -265,6 +265,37 @@ test("site comparison treats a local port change as the same page path", () => {
   assert.equal(comparison.persistent.length, 1);
 });
 
+test("a crawl report and a single-page report are incomparable, not resolved", () => {
+  const finding = {
+    id: "docs-csp", title: "CSP", severity: "medium", ruleId: "security.missing-csp", category: "security",
+    affectedPages: ["https://example.com/docs/"]
+  };
+  const crawl = {
+    scanId: "crawl", target: { requestedUrl: "https://example.com/" },
+    findings: [finding],
+    crawl: { pages: [{ url: "https://example.com/" }, { url: "https://example.com/docs/" }] },
+    categories: {}
+  };
+  const scan = {
+    scanId: "scan", target: { requestedUrl: "https://example.com/" },
+    findings: [], categories: {}
+  };
+
+  // The finding is absent from the single-page scan only because its page was never scanned.
+  const comparison = compareReports(crawl, scan);
+  assert.equal(comparison.incomparable, true);
+  assert.deepEqual(comparison.resolved, []);
+  assert.deepEqual(comparison.added, []);
+  assert.match(comparison.reason, /different scopes/);
+  assert.equal(comparison.caveat, comparison.reason);
+
+  // The reverse pair would otherwise call every wider-crawl finding new.
+  const reverse = compareReports(scan, crawl);
+  assert.equal(reverse.incomparable, true);
+  assert.deepEqual(reverse.added, []);
+  assert.deepEqual(reverse.resolved, []);
+});
+
 test("the committed Compressor 0.3.0 manifest verifies against its own build output", async () => {
   const root = path.resolve("fixtures/compressor-0.3.0");
   const manifestPath = path.join(root, "manifest.json");

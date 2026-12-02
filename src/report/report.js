@@ -247,6 +247,25 @@ export function compareReports(before, after) {
   if (!before?.findings || !after?.findings) throw new Error("both files must be WebTimize Inspector reports");
   const beforeIds = new Map(before.findings.map((finding) => [finding.id, finding]));
   const afterIds = new Map(after.findings.map((finding) => [finding.id, finding]));
+  const beforeSite = Boolean(before.crawl);
+  const afterSite = Boolean(after.crawl);
+  if (beforeSite !== afterSite) {
+    // A crawl aggregates findings across many pages, so a single-page scan cannot confirm that a
+    // finding absent from it was fixed, nor can it prove that a finding only the wider crawl saw is
+    // new. Both verdicts would claim a scope the reports do not share.
+    const reason = "Cannot compare a site crawl with a single-page scan: they cover different scopes, so findings are not classified as added or resolved.";
+    return {
+      before: { scanId: before.scanId, target: before.target?.requestedUrl, startedAt: before.startedAt, total: before.findings.length },
+      after: { scanId: after.scanId, target: after.target?.requestedUrl, startedAt: after.startedAt, total: after.findings.length },
+      added: [],
+      resolved: [],
+      persistent: after.findings.filter((finding) => beforeIds.has(finding.id)),
+      incomparable: true,
+      reason,
+      metricDelta: {},
+      caveat: reason
+    };
+  }
   const added = after.findings.filter((finding) => !beforeIds.has(finding.id));
   const absent = before.findings.filter((finding) => !afterIds.has(finding.id));
   const persistent = after.findings.filter((finding) => beforeIds.has(finding.id));
