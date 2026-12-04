@@ -22,7 +22,7 @@ the same report object; the HTML report embeds a copy of the JSON for reproducib
   },
   "configuration": {
     "categories": ["performance", "accessibility", "seo", "security", "reliability", "privacy"],
-    "viewport": { "width": 1440, "height": 900 },
+    "viewport": "1440x900",
     "runs": 1,
     "timeoutMs": 30000,
     "maxRequests": 200,

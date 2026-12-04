@@ -411,6 +411,18 @@ test("site categories retain page-level checks and skips", async () => {
     .filter((entry) => entry.id === "seo.internal-links")
     .map((entry) => entry.page));
   assert.equal(checkedPages.size, pages.length, "the site category must aggregate every page");
+  const summaryChecks = report.summary.categories.seo.checks
+    .filter((entry) => entry.id === "seo.internal-links");
+  assert.equal(summaryChecks.length, pages.length, "summary.categories must keep every page check");
+  assert.deepEqual(
+    summaryChecks.map((entry) => entry.page).sort(),
+    pages.map((page) => page.url).sort(),
+    "summary.categories must tag each check with its page"
+  );
+  const summarySkips = report.summary.categories.seo.skipped
+    .filter((entry) => entry.check === "internal-link-check");
+  assert.equal(summarySkips.length, pages.length, "summary.categories must keep every page skip");
+  assert.ok(summarySkips.every((entry) => typeof entry.page === "string"));
 });
 
 test("site mostCommon has one entry per rule and unions affected pages", async () => {
