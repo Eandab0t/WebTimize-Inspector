@@ -135,14 +135,16 @@ confidence and evidence, and add:
 - `affectedPages`: distinct page URLs;
 - `pageCount`: number of distinct affected pages.
 
-Aggregation key: `ruleId` + `title` + `severity`. Failed, blocked, timed-out, robots-skipped and
-limit-skipped pages do not contribute findings. Reaching the request cap is not a finding: it is
-recorded in `limitations` and in each page's `truncatedRequests`, because the scanner stopped early
-rather than observing a page defect. A single-page scan in that state reports `status: "partial"`,
-and a site report containing any truncated page is `partial` too; the cap's own limits are unchanged.
-`summary.mostCommon` lists one entry per rule id, ordered by the number of distinct pages affected;
-page counts are unioned across element-level aggregates, so the same rule id never appears twice.
-There is still no website score.
+Aggregation key: `ruleId` + `title` + `severity` + `element` (`element` is empty when absent).
+Completed, redirected, inconclusive and truncated pages contribute findings; failed, blocked,
+timed-out, robots-skipped, limit-skipped and cancelled pages do not. Reaching the request cap is
+not a finding: it is recorded in `limitations` and in each page's `truncatedRequests`, because the
+scanner stopped early rather than observing a page defect. A single-page scan in that state reports
+`status: "partial"`, and a site report containing any truncated page is `partial` too; the cap's
+own limits are unchanged. `summary.mostCommon` lists up to 10 entries, one per rule id, ordered by
+distinct page count then severity; title and severity come from the first aggregate in `findings`
+order. Page counts are unioned across element-level aggregates, so the same rule id never appears
+twice. There is still no website score.
 
 ## Severity and confidence
 

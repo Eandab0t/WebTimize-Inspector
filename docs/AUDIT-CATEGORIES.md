@@ -89,9 +89,10 @@ checks can be silent about issues they cannot observe; silence is not a pass.
 ## Site crawl coverage
 
 A site crawl runs these same category analyzers for each eligible page; it does not create a second
-set of audit rules. Findings repeated at the same severity and rule are grouped into a site-level
-aggregate with the affected page URLs. The site category also collects each audited page's checks
-and skips, tagged with the page URL, so the site-level view does not hide what was unchecked. Failed and skipped pages are not included in aggregate
+set of audit rules. Findings repeated across pages are grouped using the aggregation key and
+eligible page states in [REPORT-FORMAT.md](./REPORT-FORMAT.md), with the affected page URLs. The
+site category also collects each audited page's checks and skips; page-derived entries carry the
+page URL while category-level skips do not. Failed and skipped pages are not included in aggregate
 findings and are never presented as passing pages.
 
 Each page records a state: completed, redirected, truncated (audited, but the request cap left some

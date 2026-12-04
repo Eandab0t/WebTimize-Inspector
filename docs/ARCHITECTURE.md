@@ -65,8 +65,9 @@ engine, not a second implementation.
    robots rules, page/depth/time/request/byte limits and page-start pacing, then calls `runScan`.
 5. Discovery comes only from ordinary anchors, canonical declarations and sitemap entries. Failed
    pages do not abort other pages. A cancelled signal stops workers and closes the active browser.
-6. Aggregate completed-page findings by rule/title/severity, retain affected page URLs, and mark
-   failed/skipped pages as coverage gaps rather than passing pages.
+6. Aggregate findings from completed, redirected, inconclusive and truncated pages using the key
+   and affected-page fields in [REPORT-FORMAT.md](./REPORT-FORMAT.md), and mark failed/skipped
+   pages as coverage gaps rather than passing pages.
 
 ## Boundaries
 
