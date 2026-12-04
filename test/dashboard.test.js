@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { startDashboard } from "../src/ui/dashboard.js";
+import { startDashboard, reports } from "../src/ui/dashboard.js";
 
 // Poll a scan until it leaves "running". Cancelling first is the caller's decision, so this serves
 // both the tests that stop a scan and the ones that let one finish.
@@ -91,7 +92,11 @@ test("dashboard is loopback-only, token-protected and returns a real local scan"
       headers: { "x-inspector-token": dashboard.token }
     });
     assert.equal(compare.status, 200);
-    assert.equal((await compare.json()).persistent.length, body.report.findings.length);
+    const comparisonBody = await compare.json();
+    assert.equal(comparisonBody.persistent.length, body.report.findings.length);
+    // Both reports in this process share the current rule generation, so the response stays a
+    // normal diff and does not carry the mismatch field.
+    assert.equal(comparisonBody.generationMismatch, undefined);
 
     const crossOrigin = await fetch(`${base}/api/scan`, {
       method: "POST",
@@ -130,6 +135,112 @@ test("dashboard accepts a bounded site crawl and exposes its page coverage", asy
     assert.ok(body.report.crawl.pages.length >= 2);
     assert.ok(body.report.crawl.coverage.discovered >= 2);
   } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+  }
+});
+
+test("a request-cap cutoff reaches the dashboard as partial coverage, not a completed scan", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "inspector-cap-"));
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64"
+  );
+  const images = Array.from({ length: 15 }, (_, index) =>
+    `<img src="/asset-${index + 1}.png" alt="pixel ${index + 1}" width="8" height="8">`).join("");
+  fs.writeFileSync(path.join(directory, "index.html"),
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>cap</title>" +
+    "<meta name=\"description\" content=\"Fifteen subresources against a ten request cap.\"></head>" +
+    `<body><h1>cap</h1>${images}</body></html>`);
+  for (let index = 0; index < 15; index += 1) {
+    fs.writeFileSync(path.join(directory, `asset-${index + 1}.png`), png);
+  }
+  const dashboard = await startDashboard({ port: 0 });
+  const headers = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: dashboard.url };
+  try {
+    const response = await fetch(`${dashboard.url}/api/scan`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        localDir: directory,
+        categories: ["reliability"],
+        crawl: true,
+        maxPages: 1,
+        maxDepth: 0,
+        maxTotalRequests: 10
+      })
+    });
+    assert.equal(response.status, 202);
+    const { id } = await response.json();
+    const body = await waitForScan(dashboard.url, dashboard.token, id);
+    assert.equal(body.job.status, "done");
+    assert.equal(body.report.status, "partial", "a capped crawl must not be served as complete");
+    assert.match(
+      body.job.message,
+      /partial/i,
+      `the dashboard job message must not claim completeness: ${body.job.message}`
+    );
+    assert.equal(body.report.crawl.pages[0].state, "truncated");
+    assert.equal(body.report.crawl.coverage.truncated, 1);
+    assert.ok(body.report.crawl.pages[0].truncatedRequests > 0);
+    const truncation = body.report.limitations.find((line) => /request limit/i.test(line));
+    assert.match(
+      truncation || "",
+      /\d+ request\(s\) were not inspected/,
+      "the served report must state how many requests were never inspected"
+    );
+    assert.ok(
+      !body.report.categories.reliability.checks.some((check) => check.id === "reliability.request-limit"),
+      "the removed cap check must not reappear in the report the dashboard serves"
+    );
+  } finally {
+    await new Promise((resolve) => dashboard.server.close(resolve));
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("dashboard /api/compare refuses a cross-generation pair over HTTP", async () => {
+  const dashboard = await startDashboard({ port: 0 });
+  const base = dashboard.url;
+  const read = { "x-inspector-token": dashboard.token };
+  const mutation = { "content-type": "application/json", "x-inspector-token": dashboard.token, origin: base };
+  // Scans in this process always share the running rule generation, so seed one older report into
+  // the same map /api/compare reads. There is no HTTP route that accepts a caller's report.
+  const legacy = {
+    scanId: "pre-fix-generation-report",
+    tool: { name: "webtim-inspector", version: "0.1.0", ruleGeneration: 0 },
+    target: { requestedUrl: "https://example.com/", scope: "single-page" },
+    startedAt: "2026-01-01T00:00:00.000Z",
+    findings: [{
+      id: "cap", ruleId: "reliability.blocked-by-policy", title: "Blocked by policy",
+      severity: "high", category: "reliability"
+    }],
+    categories: {}
+  };
+  reports.set(legacy.scanId, legacy);
+  try {
+    const scan = await fetch(`${base}/api/scan`, {
+      method: "POST",
+      headers: mutation,
+      body: JSON.stringify({ localDir: path.resolve("fixtures/local-site"), categories: ["security"], runs: 1 })
+    });
+    assert.equal(scan.status, 202);
+    const { id } = await scan.json();
+    const current = (await waitForScan(base, dashboard.token, id)).report;
+    assert.notEqual(current.tool.ruleGeneration, legacy.tool.ruleGeneration);
+
+    // The refusal is symmetric, and in both directions the JSON must show it instead of counts.
+    for (const [beforeId, afterId] of [[legacy.scanId, current.scanId], [current.scanId, legacy.scanId]]) {
+      const response = await fetch(`${base}/api/compare?before=${beforeId}&after=${afterId}`, { headers: read });
+      assert.equal(response.status, 200);
+      const comparison = await response.json();
+      assert.equal(comparison.generationMismatch, true);
+      assert.match(comparison.reason, /different rule generations/);
+      assert.deepEqual(comparison.added, []);
+      assert.deepEqual(comparison.resolved, []);
+      assert.deepEqual(comparison.persistent, []);
+    }
+  } finally {
+    reports.delete(legacy.scanId);
     await new Promise((resolve) => dashboard.server.close(resolve));
   }
 });

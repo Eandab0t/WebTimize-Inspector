@@ -105,7 +105,7 @@ verified findings, but the user must review and run it.
 
 | Contract | Version | Behavior on mismatch |
 | --- | ---: | --- |
-| Inspector report | 1 | Single-page and site (`crawl`) reports share schema version 1; `crawl` is additive. Comparison handles both; unknown future fields are ignored |
+| Inspector report | 1 | Single-page and site (`crawl`) reports share schema version 1; `crawl`, `truncatedRequests`, `coverage.truncated` and the page state `truncated` are additive, and `status` stays within `complete`/`partial`/`failed`. Comparison handles both; unknown fields and unknown enumerated values are ignored |
 | Compressor manifest | 1 | `verify` rejects unknown/missing schemas and a digest declaration it cannot compute (`hash_algorithm` other than `sha256`, `hash_length` other than 8) instead of guessing |
 | Finding rule ids | tool-defined | Report comparison fingerprints the rule + category + element + title; origin is excluded so a local port or host move does not make every finding look new |
 | Live profile | existing Live schema, unmodified | Future integration must validate it through a documented adapter |

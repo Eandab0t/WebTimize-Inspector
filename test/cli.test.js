@@ -30,6 +30,8 @@ test("help is useful without starting a scan", async () => {
   const result = await run(["--help"]);
   assert.match(result.stdout, /inspector scan/);
   assert.match(result.stdout, /Exit codes/);
+  // The help must name every exit code the compare path can return, including the refusal.
+  assert.match(result.stdout, /4 comparison refused because the reports come from different rule generations/);
 });
 
 function runCapturingExit(args) {
@@ -123,6 +125,85 @@ test("CLI compare reports new and absent findings", async () => {
   const result = await run(["compare", before, after]);
   assert.match(result.stdout, /New: 0/);
   assert.match(result.stdout, /Absent: 1/);
+});
+
+// Reports here are hand-built: compare only reads finding fingerprints, categories and scan scope,
+// so a fixture pair pins the exit code without starting a browser.
+async function writePair(name, before, after) {
+  const files = [path.join(temp, `${name}-before.json`), path.join(temp, `${name}-after.json`)];
+  await Promise.all([
+    fs.writeFile(files[0], JSON.stringify(before)),
+    fs.writeFile(files[1], JSON.stringify(after))
+  ]);
+  return files;
+}
+
+const finding = (id) => ({ id, ruleId: `rules.${id}`, title: id, severity: "low", category: "x" });
+
+test("CLI compare exits 3 when --fail-on added sees a new finding in a comparable pair", async () => {
+  const files = await writePair("gate-added",
+    { scanId: "a", target: {}, findings: [finding("one")], categories: {} },
+    { scanId: "b", target: {}, findings: [finding("one"), finding("two")], categories: {} });
+  const result = await runCapturingExit(["compare", ...files, "--fail-on", "added"]);
+  assert.equal(result.code, 3, result.stdout || result.stderr);
+  assert.match(result.stdout, /New: 1/);
+});
+
+test("CLI compare stays at 0 for an unchanged pair under --fail-on added", async () => {
+  const files = await writePair("gate-clean",
+    { scanId: "a", target: {}, findings: [finding("one")], categories: {} },
+    { scanId: "b", target: {}, findings: [finding("one")], categories: {} });
+  const result = await runCapturingExit(["compare", ...files, "--fail-on", "added"]);
+  assert.equal(result.code, 0, result.stdout || result.stderr);
+  assert.match(result.stdout, /New: 0/);
+});
+
+test("CLI compare does not treat an incomparable scope pair as a regression", async () => {
+  // A site crawl against a single-page scan cannot classify findings either way; the gate must
+  // not convert that scope mismatch into a failure a pipeline would act on.
+  const files = await writePair("gate-incomparable",
+    { scanId: "a", target: {}, findings: [finding("one")], categories: {} },
+    { scanId: "b", target: {}, findings: [finding("one"), finding("two")], categories: {}, crawl: { pages: [] } });
+  const result = await runCapturingExit(["compare", ...files, "--fail-on", "added"]);
+  assert.equal(result.code, 0, result.stdout || result.stderr);
+  assert.match(result.stdout, /Cannot compare/);
+});
+
+test("CLI compare refuses a pair from different rule generations with exit 4", async () => {
+  const stamped = (scanId, generation, findings) => ({
+    scanId, target: {}, findings, categories: {},
+    tool: { name: "webtim-inspector", version: "0.1.0", ruleGeneration: generation }
+  });
+  const files = await writePair("generation-mismatch",
+    stamped("a", 1, [finding("one")]),
+    stamped("b", 2, [finding("one"), finding("two")]));
+  const result = await runCapturingExit(["compare", ...files]);
+  assert.equal(result.code, 4, result.stdout || result.stderr);
+  assert.match(result.stdout, /different rule generations/);
+  // A refusal must not also print a normal diff a pipeline could mistake for a clean result.
+  assert.doesNotMatch(result.stdout, /New: 1/);
+});
+
+test("CLI compare still diffs a stamped pair from one rule generation", async () => {
+  const stamped = (scanId, findings) => ({
+    scanId, target: {}, findings, categories: {},
+    tool: { name: "webtim-inspector", version: "0.1.0", ruleGeneration: 1 }
+  });
+  const files = await writePair("generation-same",
+    stamped("a", [finding("one")]),
+    stamped("b", [finding("one"), finding("two")]));
+  const result = await runCapturingExit(["compare", ...files]);
+  assert.equal(result.code, 0, result.stdout || result.stderr);
+  assert.match(result.stdout, /New: 1/);
+});
+
+test("CLI compare without --fail-on keeps exiting 0 when findings were added", async () => {
+  const files = await writePair("gate-default",
+    { scanId: "a", target: {}, findings: [], categories: {} },
+    { scanId: "b", target: {}, findings: [finding("two")], categories: {} });
+  const result = await runCapturingExit(["compare", ...files]);
+  assert.equal(result.code, 0, result.stdout || result.stderr);
+  assert.match(result.stdout, /New: 1/);
 });
 
 test("CLI crawl writes a bounded site report", async () => {

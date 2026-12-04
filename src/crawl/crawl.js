@@ -1,10 +1,11 @@
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { CATEGORY_NAMES, runScan } from "../core/scanner.js";
+import { decodeBody } from "../core/decode.js";
 import { UrlPolicy, requestSafe } from "../core/url-policy.js";
 import { fetchRobots, robotsDecision } from "./robots.js";
 import { countFindings, sortFindings, summarizeCategories, SEVERITY_ORDER } from "../core/findings.js";
-import { VERSION, REPORT_SCHEMA_VERSION } from "../core/meta.js";
+import { VERSION, REPORT_SCHEMA_VERSION, RULE_GENERATION } from "../core/meta.js";
 import { sleep } from "../core/util.js";
 
 export const DEFAULT_CRAWL = {
@@ -134,7 +135,20 @@ async function fetchSitemaps({ robots, origin, policy, options, timeoutMs, onPro
       errors.push({ url, error: "redirected outside the crawl origin" });
       continue;
     }
-    const parsed = parseSitemap(response.body.toString("utf8"));
+    let text;
+    try {
+      text = decodeBody(
+        response.body,
+        response.headers["content-encoding"],
+        options.maxSitemapBytes,
+        "cannot read the sitemap"
+      ).toString("utf8");
+    } catch (error) {
+      files.push({ url, finalUrl: response.url, status: response.status, error: error.message });
+      errors.push({ url, error: error.message });
+      continue;
+    }
+    const parsed = parseSitemap(text);
     files.push({ url, finalUrl: response.url, status: response.status, entries: parsed.locations.length, index: parsed.index });
     if (parsed.index) {
       for (const entry of parsed.locations) {
@@ -193,6 +207,34 @@ function aggregateFindings(pages) {
   })));
 }
 
+function pageCategoryEntries(pages, name, field) {
+  return pages.flatMap((page) => (page.categories?.[name]?.[field] || []).map((entry) => ({
+    ...entry,
+    page: page.url
+  })));
+}
+
+function mostCommonFindings(findings) {
+  const byRule = new Map();
+  for (const finding of findings) {
+    const entry = byRule.get(finding.ruleId);
+    if (!entry) {
+      byRule.set(finding.ruleId, {
+        ruleId: finding.ruleId,
+        title: finding.title,
+        severity: finding.severity,
+        pages: new Set(finding.affectedPages || [])
+      });
+      continue;
+    }
+    for (const page of finding.affectedPages || []) entry.pages.add(page);
+  }
+  return [...byRule.values()]
+    .map(({ pages, ...finding }) => ({ ...finding, pageCount: pages.size }))
+    .sort((left, right) => right.pageCount - left.pageCount || SEVERITY_ORDER.indexOf(left.severity) - SEVERITY_ORDER.indexOf(right.severity))
+    .slice(0, 10);
+}
+
 function pageResult(candidate, state, extra = {}) {
   return {
     url: candidate.url,
@@ -205,6 +247,7 @@ function pageResult(candidate, state, extra = {}) {
     error: extra.error || null,
     durationMs: extra.durationMs || 0,
     requests: extra.requests || 0,
+    truncatedRequests: extra.truncatedRequests || 0,
     bytes: extra.bytes || 0,
     findings: extra.findings || [],
     summary: extra.summary || { findings: countFindings([]), total: 0 },
@@ -244,16 +287,24 @@ async function inspectPage(candidate, context) {
     const httpFailed = report.http?.status >= 400;
     const timedOut = ["TIMEOUT", "ETIMEDOUT"].includes(report.http?.error?.code) ||
       /timeout/i.test(report.environment?.browserError || "") || /timeout/i.test(report.http?.error?.message || "");
+    // Requests the page-level scan never inspected because it reached the request cap: coverage
+    // state for the site report, not a page finding.
+    const truncatedRequests = (report.runs || []).reduce(
+      (total, run) => total + (run.blockedRequests || []).filter((entry) => entry.cause === "limit").length, 0);
+    // A page the cap cut short was audited and its findings stand; only its coverage is partial, so
+    // it gets its own state instead of being called complete or merely inconclusive.
     const state = timedOut ? "timed-out"
       : report.status === "failed" || httpFailed ? "failed"
         : redirected ? "redirected"
-          : report.status === "partial" ? "inconclusive" : "completed";
+          : report.status === "partial" ? (truncatedRequests > 0 ? "truncated" : "inconclusive")
+            : "completed";
     return pageResult(candidate, state, {
       finalUrl,
       httpStatus: report.http?.status ?? null,
       reportStatus: report.status,
       durationMs: Date.now() - started,
       requests: report.page?.requests || 0,
+      truncatedRequests,
       bytes: report.page?.transferBytes || 0,
       findings: report.findings || [],
       summary: report.summary,
@@ -370,7 +421,7 @@ export async function crawlSite(input = {}) {
       }
       for (const link of result.links || []) addCandidate(link.href, candidate.depth + 1, "link");
       if (result.canonical) addCandidate(result.canonical, candidate.depth + 1, "canonical");
-      const auditedSoFar = pages.filter((page) => ["completed", "redirected", "inconclusive"].includes(page.state)).length;
+      const auditedSoFar = pages.filter((page) => ["completed", "redirected", "inconclusive", "truncated"].includes(page.state)).length;
       const skippedSoFar = skipped.length + pages.filter((page) => ["robots-skipped", "limit-skipped"].includes(page.state)).length;
       onProgress({
         phase: "crawl",
@@ -394,14 +445,16 @@ export async function crawlSite(input = {}) {
     });
   }
   pages.sort((left, right) => left.depth - right.depth || left.url.localeCompare(right.url));
-  const audited = pages.filter((page) => ["completed", "redirected", "inconclusive"].includes(page.state));
+  const audited = pages.filter((page) => ["completed", "redirected", "inconclusive", "truncated"].includes(page.state));
   const allFindings = aggregateFindings(audited);
   const selected = selectedCategoriesSet;
   const categories = Object.fromEntries(CATEGORY_NAMES.map((name) => [name, {
     status: selected.has(name) ? (audited.length ? "ok" : "skipped") : "not-selected",
     findings: allFindings.filter((finding) => finding.category === name),
-    checks: [],
-    skipped: selected.has(name) ? [] : [{ check: name, reason: "category was not selected" }]
+    checks: selected.has(name) ? pageCategoryEntries(audited, name, "checks") : [],
+    skipped: selected.has(name)
+      ? pageCategoryEntries(audited, name, "skipped")
+      : [{ check: name, reason: "category was not selected" }]
   }]));
   for (const name of CATEGORY_NAMES) {
     if (selected.has(name) && !audited.length) {
@@ -419,6 +472,7 @@ export async function crawlSite(input = {}) {
     failed: pages.filter((page) => page.state === "failed").length,
     blocked: pages.filter((page) => page.state === "blocked").length,
     inconclusive: pages.filter((page) => page.state === "inconclusive").length,
+    truncated: pages.filter((page) => page.state === "truncated").length,
     cancelled: pages.filter((page) => page.state === "cancelled").length,
     skipped: skipped.length + pages.filter((page) => ["robots-skipped", "limit-skipped"].includes(page.state)).length,
     maxPages: options.maxPages,
@@ -428,11 +482,27 @@ export async function crawlSite(input = {}) {
   };
   const startPage = pages.find((page) => page.url === startUrl);
   const finalOrigin = startPage?.finalUrl ? new URL(startPage.finalUrl).origin : origin;
-  const partial = pages.some((page) => ["failed", "inconclusive", "timed-out", "blocked", "cancelled"].includes(page.state));
+  const partial = pages.some((page) => ["failed", "inconclusive", "truncated", "timed-out", "blocked", "cancelled"].includes(page.state));
   const cancelled = Boolean(input.signal?.aborted) || timedOut;
+  const truncatedRequests = pages.reduce((total, page) => total + (page.truncatedRequests || 0), 0);
+  const limitations = [
+    `This site scan covered at most ${options.maxPages} pages, depth ${options.maxDepth}; it is not a complete-site audit.`,
+    "Robots.txt is a crawler convention, not authorization or a network-security control.",
+    "Sitemap entries are discovery candidates; page, depth, time, robots and URL-policy limits still apply.",
+    "Pages not reached because of a crawl limit are reported as skipped, not as passing.",
+    "Synthetic lab measurements are not field Core Web Vitals; automated axe checks do not certify WCAG 2.2.",
+    "Only the installed Chrome engine and one viewport were exercised.",
+    "Browser traffic is validated through a loopback proxy; HTTP and CONNECT destinations are checked before connection."
+  ];
+  if (truncatedRequests > 0) {
+    limitations.push(
+      `${truncatedRequests} request(s) were not inspected because the request limit was reached; ` +
+      "page findings may be incomplete."
+    );
+  }
   return {
     schemaVersion: REPORT_SCHEMA_VERSION,
-    tool: { name: "webtim-inspector", version: VERSION },
+    tool: { name: "webtim-inspector", version: VERSION, ruleGeneration: RULE_GENERATION },
     scanId,
     status: cancelled || partial || !audited.length ? "partial" : "complete",
     startedAt,
@@ -492,28 +562,11 @@ export async function crawlSite(input = {}) {
       total: allFindings.length,
       categories: summarizeCategories(categories),
       pages: crawlPages,
-      mostCommon: allFindings
-        .slice()
-        .sort((left, right) => right.pageCount - left.pageCount || SEVERITY_ORDER.indexOf(left.severity) - SEVERITY_ORDER.indexOf(right.severity))
-        .slice(0, 10)
-        .map((finding) => ({
-          ruleId: finding.ruleId,
-          title: finding.title,
-          severity: finding.severity,
-          pageCount: finding.pageCount
-        }))
+      mostCommon: mostCommonFindings(allFindings)
     },
     categories,
     findings: allFindings,
     evidence: { screenshot: null, rawBrowserArtifactsIncluded: false },
-    limitations: [
-      `This site scan covered at most ${options.maxPages} pages, depth ${options.maxDepth}; it is not a complete-site audit.`,
-      "Robots.txt is a crawler convention, not authorization or a network-security control.",
-      "Sitemap entries are discovery candidates; page, depth, time, robots and URL-policy limits still apply.",
-      "Pages not reached because of a crawl limit are reported as skipped, not as passing.",
-      "Synthetic lab measurements are not field Core Web Vitals; automated axe checks do not certify WCAG 2.2.",
-      "Only the installed Chrome engine and one viewport were exercised.",
-      "Browser traffic is validated through a loopback proxy; HTTP and CONNECT destinations are checked before connection."
-    ]
+    limitations
   };
 }

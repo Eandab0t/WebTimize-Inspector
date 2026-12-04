@@ -13,7 +13,7 @@ Usage:
   inspector scan --local-dir <path> [options]
   inspector crawl <url> [options]
   inspector crawl --local-dir <path> [options]
-  inspector compare <before.json> <after.json> [--html <path>]
+  inspector compare <before.json> <after.json> [--html <path>] [--fail-on added]
   inspector verify <manifest.json> <base-url> [--json <path>] [--allow-private]
   inspector dashboard [--port 4173]
 
@@ -41,7 +41,11 @@ Crawl options:
   --total-requests <n>      total browser request budget, default 2000
   --total-bytes <n>         total transfer budget, default 52428800
 
-Exit codes: 0 complete/partial scan, 2 invalid input, 3 failed scan.
+Compare options:
+  --fail-on added           exit 3 when the reports share a scope and new findings appeared (CI gate)
+
+Exit codes: 0 complete/partial scan, 2 invalid input, 3 failed scan or failed compare gate,
+4 comparison refused because the reports come from different rule generations.
 Reports are local. No account, API key or upload is required.
 `;
 
@@ -119,14 +123,26 @@ async function scanCommand(argv) {
 async function compareCommand(argv) {
   const { positional, flags } = parse(argv);
   if (positional.length !== 2) throw new Error("compare requires before.json and after.json");
+  if (flags.fail_on !== undefined && flags.fail_on !== "added") {
+    throw new Error(`--fail-on supports only "added", received "${flags.fail_on}"`);
+  }
   const [before, after] = await Promise.all(positional.map(async (file) => JSON.parse(await fs.readFile(file, "utf8"))));
   const comparison = compareReports(before, after);
   if (flags.json) await write(flags.json, `${JSON.stringify(comparison, null, 2)}\n`);
   if (flags.html) await write(flags.html, renderComparisonHtml(comparison));
+  if (comparison.generationMismatch) {
+    // Refuse silently-shaped output: a pair from different rule generations has no valid diff, and
+    // returning 0 would let a pipeline read the refusal as a clean comparison.
+    console.log(comparison.reason);
+    return 4;
+  }
   console.log(`New: ${comparison.added.length}  Absent: ${comparison.resolved.length}  Persistent: ${comparison.persistent.length}`);
   for (const finding of comparison.added) console.log(`  + [${finding.severity}] ${finding.title} (${finding.ruleId})`);
   for (const finding of comparison.resolved) console.log(`  - [${finding.severity}] ${finding.title} (${finding.ruleId})`);
   console.log(`\n${comparison.caveat}`);
+  // An incomparable pair (mixed scan and crawl scopes) cannot classify findings as added, so a
+  // scope mismatch stays a successful comparison even when the caller asked to gate on additions.
+  if (flags.fail_on === "added" && !comparison.incomparable && comparison.added.length) return 3;
   return 0;
 }
 

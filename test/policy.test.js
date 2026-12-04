@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import dns from "node:dns";
+import { EventEmitter } from "node:events";
+import http from "node:http";
+import { gzipSync } from "node:zlib";
 import { after, before, test } from "node:test";
 import { createFixtureServer } from "../fixtures/site-server.js";
-import { isBlockedAddress, isMetadataAddress, requestSafe, UrlPolicy } from "../src/core/url-policy.js";
+import {
+  captureTlsWhenReady,
+  isBlockedAddress,
+  isMetadataAddress,
+  requestSafe,
+  UrlPolicy
+} from "../src/core/url-policy.js";
 import * as httpAudit from "../src/core/http-audit.js";
 import { fetchRobots } from "../src/crawl/robots.js";
 import * as crawl from "../src/crawl/crawl.js";
@@ -73,6 +82,25 @@ test("an explicitly local scan can reach loopback but still cannot reach metadat
     () => local.resolve("http://169.254.169.254/"),
     { name: "UrlPolicyError", code: "METADATA_ADDRESS", message: "blocked metadata address: 169.254.169.254" }
   );
+});
+
+test("TLS details are captured without leaving a never-firing listener on a reused socket", () => {
+  let captures = 0;
+  // A kept-alive socket has finished its handshake. Waiting for another secureConnect would add a
+  // listener that never fires; repeated requests accumulated them until Node warned at 11.
+  const reused = Object.assign(new EventEmitter(), { connecting: false });
+  captureTlsWhenReady(reused, () => { captures += 1; });
+  assert.equal(captures, 1);
+  assert.equal(reused.listenerCount("secureConnect"), 0);
+
+  // A fresh socket still waits for the handshake, and `once` removes the listener when it fires.
+  const fresh = Object.assign(new EventEmitter(), { connecting: true });
+  captureTlsWhenReady(fresh, () => { captures += 1; });
+  assert.equal(captures, 1);
+  assert.equal(fresh.listenerCount("secureConnect"), 1);
+  fresh.emit("secureConnect");
+  assert.equal(captures, 2);
+  assert.equal(fresh.listenerCount("secureConnect"), 0);
 });
 
 test("requestSafe validates the connection and follows an allowed redirect", async () => {
@@ -215,6 +243,114 @@ test("response size and timeout limits fail closed", async () => {
   // worst case while still failing a timeout that fires at 500 ms or near the 1200 ms fixture reply.
   assert.ok(elapsedMs >= 90, `a 100 ms timeout must not fire before its budget, took ${elapsedMs.toFixed(1)} ms`);
   assert.ok(elapsedMs < 300, `a 100 ms timeout must fire near its budget, took ${elapsedMs.toFixed(1)} ms`);
+});
+
+test("a compressed sitemap is decoded even when the server ignores identity", async () => {
+  const local = new UrlPolicy({ allowPrivate: true });
+  // This server compresses /sitemap.xml regardless of the request's Accept-Encoding. Treating
+  // the encoded bytes as UTF-8 produced a binary evidence string and a false
+  // `seo.sitemap-without-loc` finding on every page.
+  const forced = await createFixtureServer({ alwaysGzipSitemap: true });
+  try {
+    const http = await httpAudit.inspectHttp(forced.url, local);
+    assert.match(http.sitemap.text, /<loc>/);
+    const seo = await seoAudit({
+      browser: { runs: [{ pageData: { title: "Fixture", meta: {}, links: [] } }] },
+      http,
+      url: forced.url,
+      policy: local,
+      maxLinks: 0
+    });
+    assert.equal(seo.checks.find((check) => check.id === "seo.sitemap.urls")?.value, 4);
+    assert.equal(seo.findings.some((finding) => finding.ruleId === "seo.sitemap-without-loc"), false);
+  } finally {
+    await forced.close();
+  }
+});
+
+test("a compressed HTML response is decoded before fallback link discovery", async () => {
+  const host = http.createServer((request, response) => {
+    if (request.url === "/") {
+      const body = gzipSync('<!doctype html><html lang="en"><head><title>Compressed HTML</title></head>' +
+        '<body><h1>Compressed HTML</h1><a href="/next">next</a></body></html>');
+      response.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-encoding": "gzip",
+        "content-length": String(body.length)
+      });
+      response.end(body);
+      return;
+    }
+    response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    response.end("not found");
+  });
+  await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
+  try {
+    const local = new UrlPolicy({ allowPrivate: true });
+    const result = await httpAudit.inspectHttp(`http://127.0.0.1:${host.address().port}/`, local);
+    // requestSafe advertises gzip, so the main HTML body is normally encoded. The fallback link
+    // parser must receive decoded text, not gzip bytes.
+    assert.match(result.body.toString("utf8"), /<a href="\/next">/);
+    assert.equal(result.bodyError, null);
+  } finally {
+    host.closeAllConnections();
+    await new Promise((resolve) => host.close(resolve));
+  }
+});
+
+test("a sitemap that returns 200 with an unsupported encoding is skipped, not 'not found'", async () => {
+  const unsupported = await createFixtureServer({ sitemapEncoding: "zstd" });
+  try {
+    const local = new UrlPolicy({ allowPrivate: true });
+    const httpResult = await httpAudit.inspectHttp(unsupported.url, local);
+    assert.equal(httpResult.sitemap.status, 200);
+    assert.match(httpResult.sitemap.error, /unsupported content-encoding/);
+    const seo = await seoAudit({
+      browser: { runs: [{ pageData: { title: "Fixture", meta: {}, links: [] } }] },
+      http: httpResult,
+      url: unsupported.url,
+      policy: local,
+      maxLinks: 0
+    });
+    // The sitemap was found; the body just cannot be decoded. That is a skip, not a missing file.
+    assert.equal(seo.checks.find((check) => check.id === "seo.sitemap")?.status, "unavailable");
+    assert.equal(seo.findings.some((finding) => finding.ruleId === "seo.sitemap-unavailable"), false);
+    assert.ok(seo.skipped.some((entry) => entry.check === "sitemap" && /could not be read/.test(entry.reason)));
+  } finally {
+    await unsupported.close();
+  }
+});
+
+test("a 5xx sitemap is unverified, not observed", async () => {
+  const seo = await seoAudit({
+    browser: { runs: [{ pageData: { title: "Fixture", meta: {}, links: [] } }] },
+    http: { sitemap: { url: "https://example.com/sitemap.xml", status: 500, error: null, text: null } },
+    url: "https://example.com/",
+    policy: new UrlPolicy(),
+    maxLinks: 0
+  });
+  assert.equal(seo.checks.find((check) => check.id === "seo.sitemap")?.status, "unavailable");
+  assert.ok(seo.skipped.some((entry) => entry.check === "sitemap" && /HTTP 500/.test(entry.reason)));
+});
+
+test("a valid link above the link-check byte cap is unverified, not broken", async () => {
+  const local = new UrlPolicy({ allowPrivate: true });
+  const href = new URL("/huge", fixture.url).href;
+  const seo = await seoAudit({
+    browser: { runs: [{ pageData: { title: "Fixture", meta: {}, links: [{ href, text: "huge" }] } }] },
+    http: {},
+    url: fixture.url,
+    policy: local,
+    maxLinks: 1,
+    maxBytes: 64 * 1024
+  });
+  // /huge is larger than the link checker's response cap. It is a valid page, so the cap must
+  // be recorded as a skip; reporting it as a broken link made a 200 response look like an error.
+  assert.equal(seo.findings.some((finding) => finding.ruleId === "seo.broken-internal-link"), false);
+  assert.ok(seo.skipped.some((entry) => /response exceeds .* bytes/.test(entry.reason)));
+  // The skipped link must not be counted as checked in the headline number.
+  assert.equal(seo.linksChecked, 0);
+  assert.equal(seo.checks.find((check) => check.id === "seo.internal-links")?.value, 0);
 });
 
 test("the default policy rejects a local fixture before a browser is launched", async () => {

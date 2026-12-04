@@ -18,12 +18,14 @@ export async function seoAudit({ browser, http, url, policy, maxLinks = 20, maxB
   const title = page?.title?.trim() || "";
   const description = page?.meta?.description?.trim() || "";
   const robots = String(page?.meta?.robots || "").toLowerCase();
+  const sitemapStatus = http?.sitemap?.status;
+  const sitemapObserved = sitemapStatus >= 200 && sitemapStatus < 400 && !http?.sitemap?.error;
 
   checks.push(
     { id: "seo.title", status: title ? "observed" : "missing" },
     { id: "seo.meta-description", status: description ? "observed" : "missing" },
     { id: "seo.robots-txt", status: http?.robots?.status ? "observed" : "unavailable" },
-    { id: "seo.sitemap", status: http?.sitemap?.status ? "observed" : "unavailable" }
+    { id: "seo.sitemap", status: sitemapObserved ? "observed" : "unavailable" }
   );
 
   if (!title) {
@@ -112,7 +114,7 @@ export async function seoAudit({ browser, http, url, policy, maxLinks = 20, maxB
     });
   }
 
-  if (http?.sitemap?.status === 404 || http?.sitemap?.error) {
+  if (http?.sitemap?.status === 404 || (!http?.sitemap?.status && http?.sitemap?.error)) {
     add(findings, {
       ruleId: "sitemap-unavailable",
       title: "A sitemap was not found at /sitemap.xml",
@@ -127,7 +129,18 @@ export async function seoAudit({ browser, http, url, policy, maxLinks = 20, maxB
       impact: "Discovery of new or changed URLs may be less predictable.",
       verification: "Fetch the sitemap URL and confirm valid XML and absolute URLs."
     });
-  } else if (http?.sitemap?.status && http.sitemap.status < 400) {
+  } else if (http?.sitemap?.error) {
+    // The sitemap responded, but its body could not be decoded. That is not "not found"; it is an
+    // unverified check. A finding titled "not found" would be false.
+    skipped.push({
+      check: "sitemap",
+      reason: `/sitemap.xml returned HTTP ${http.sitemap.status ?? "unknown"} but could not be read: ${http.sitemap.error}`
+    });
+  } else if (sitemapStatus >= 400) {
+    // A 5xx sitemap is not an observed success and has no page finding of its own. Record the
+    // server failure as an unverified check instead of silently marking the sitemap observed.
+    skipped.push({ check: "sitemap", reason: `/sitemap.xml returned HTTP ${sitemapStatus}` });
+  } else if (sitemapStatus >= 200 && sitemapStatus < 400) {
     checks.push({ id: "seo.sitemap.urls", status: "observed", value: sitemapCount(http.sitemap.text), unit: "loc entries" });
     if (!sitemapCount(http.sitemap.text)) {
       add(findings, {
@@ -324,15 +337,24 @@ export async function seoAudit({ browser, http, url, policy, maxLinks = 20, maxB
     skipped.push({ check: "internal-link-check", reason: `limited to the first ${maxLinks} of ${internalLinks.length} internal links` });
   }
   const broken = [];
+  let unverified = 0;
   for (const link of toCheck) {
     try {
       const result = await requestSafe(link.href, { policy, timeoutMs, maxBytes: Math.min(maxBytes, 512 * 1024) });
       if (result.status >= 400) broken.push({ ...link, status: result.status });
     } catch (error) {
+      // A page above the link-check byte cap is valid but unverified. Treating that safety cap as a
+      // broken link reported go.dev/dl (613,990 bytes) as an error even though it returns 200.
+      if (error.code === "RESPONSE_TOO_LARGE") {
+        unverified += 1;
+        skipped.push({ check: "internal-link-check", reason: `${link.href} was not checked: ${error.message}` });
+        continue;
+      }
       broken.push({ ...link, error: error.message });
     }
   }
-  checks.push({ id: "seo.internal-links", status: "observed", value: toCheck.length, unit: "checked" });
+  const checked = toCheck.length - unverified;
+  checks.push({ id: "seo.internal-links", status: "observed", value: checked, unit: "checked" });
   for (const link of broken) {
     add(findings, {
       ruleId: "broken-internal-link",
@@ -354,7 +376,7 @@ export async function seoAudit({ browser, http, url, policy, maxLinks = 20, maxB
     findings,
     checks,
     skipped,
-    linksChecked: toCheck.length,
+    linksChecked: checked,
     linksDiscovered: internalLinks.length,
     caveat: "Markup and HTTP observations do not prove that a URL is indexed or that it will rank."
   };

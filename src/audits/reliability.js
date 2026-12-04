@@ -20,7 +20,9 @@ function expectedTypes(url) {
     if (path.endsWith(".xml")) return ["application/xml", "text/xml"];
     if (path.endsWith(".txt")) return ["text/plain"];
     if (path.endsWith(".wasm")) return ["application/wasm"];
-    if (path.endsWith(".html") || path.endsWith("/")) return ["text/html"];
+    // A trailing slash is not an extension: a directory or endpoint may legitimately serve JSON,
+    // XML or a download. Judging it as HTML reported go.dev/dl/?mode=json as a MIME mismatch.
+    if (path.endsWith(".html")) return ["text/html"];
   } catch {
     return null;
   }
@@ -127,10 +129,36 @@ export function reliabilityAudit({ browser, http, url }) {
   }
 
   for (const blocked of run.blockedRequests || []) {
+    // Exhausting --max-requests is a scan budget boundary, not a page defect: it is recorded as a
+    // report limitation and scan status by the caller, never here, or a large page looks like it has
+    // 60+ low-severity problems when the scanner simply stopped inspecting. The count stays derivable
+    // from `runs[].blockedRequests`, so this audit does not restate it as a check.
+    if (blocked.cause === "limit") continue;
+    // A hostname that does not resolve is an ordinary network failure: the request was never
+    // attempted, and calling it a policy refusal turns a dead link into a security finding.
+    if (blocked.cause === "network") {
+      add(findings, {
+        ruleId: "failed-request",
+        title: "A browser request could not be resolved",
+        description: `The request was not attempted because the hostname did not resolve: ${blocked.reason}. This is a network failure, not a policy refusal.`,
+        severity: "medium",
+        confidence: "high",
+        evidence: blocked.url,
+        url: blocked.url,
+        // Path plus query, so dead hostnames fingerprint apart across a re-scan.
+        element: resourceKey(blocked.url),
+        detection: "Playwright request interception",
+        reference: "https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming",
+        remediation: "Confirm the hostname exists in public DNS and remove or update the dead reference.",
+        impact: "The affected resource or feature may be missing, so the page may render incompletely.",
+        verification: "Resolve the hostname directly and confirm the resource still exists."
+      });
+      continue;
+    }
     add(findings, {
       ruleId: "blocked-by-policy",
       title: "A browser request was blocked by Inspector policy",
-      description: `The request was blocked: ${blocked.reason}. This may be a prohibited private destination or a configured resource limit.`,
+      description: `The request was blocked: ${blocked.reason}. This is a prohibited or unsupported destination.`,
       severity: "high",
       confidence: "high",
       evidence: blocked.url,

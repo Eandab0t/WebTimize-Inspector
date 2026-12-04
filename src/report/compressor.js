@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import { decodeBody } from "../core/decode.js";
 import { requestSafe, UrlPolicy } from "../core/url-policy.js";
 
 // Compressor declares `text/javascript`; servers may answer with the equally valid
@@ -53,23 +53,10 @@ function failureResult(asset, url, error) {
   };
 }
 
-// Servers compress text assets, either because the request advertised gzip/br (requestSafe sends
-// `accept-encoding: gzip, deflate, br`) or on their own initiative. The manifest digest is over the
-// file's bytes, so the digest is computed from the decoded body: hashing the transfer representation
-// reported a correctly deployed CSS or JS asset as a hash mismatch. The response header, not our
-// request, decides the decoding, so a host that compresses anyway is handled the same way. An
-// encoding we cannot decode fails closed - comparing encoded bytes would be a guess either way.
-// `contentEncoding` stays the header value, so a decoded response is never reported as identity.
-function decodeBody(body, headerValue, maxBytes) {
-  const encoding = String(headerValue || "").trim().toLowerCase();
-  if (encoding === "" || encoding === "identity") return body;
-  const options = { maxOutputLength: maxBytes };
-  if (encoding === "gzip" || encoding === "x-gzip") return gunzipSync(body, options);
-  if (encoding === "deflate") return inflateSync(body, options);
-  if (encoding === "br") return brotliDecompressSync(body, options);
-  throw new Error(`unsupported content-encoding "${encoding}": cannot verify the digest`);
-}
-
+// The manifest digest is over the file's bytes, not the transfer representation. Decoding is
+// shared with the text readers so a host that compresses regardless of the request is handled
+// the same way. `contentEncoding` stays the header value, so a decoded response is never
+// reported as identity.
 export async function verifyManifest(manifestPath, baseUrl, {
   allowPrivate = false,
   timeoutMs = 15_000,
@@ -155,7 +142,7 @@ export async function verifyManifest(manifestPath, baseUrl, {
       const contentEncoding = response.headers["content-encoding"] || null;
       let decoded;
       try {
-        decoded = decodeBody(response.body, contentEncoding, maxBytes);
+        decoded = decodeBody(response.body, contentEncoding, maxBytes, "cannot verify the digest");
       } catch (error) {
         // The response arrived; only the decoding failed. No digest verdict is invented, but the row
         // keeps the status, size and encoding that were actually sent, so it cannot read as a request

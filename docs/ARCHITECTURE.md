@@ -107,7 +107,10 @@ A single-page report has four layers:
 A site report (`target.scope: "site"`) keeps that shape and adds `crawl.pages` (per-page state,
 final URL, findings and coverage metadata), `crawl.skipped`, `crawl.coverage`, robots/sitemap status,
 and aggregated top-level findings with `affectedPages` and `pageCount`. Each page report is not
-discarded; it remains in `crawl.pages` for evidence.
+discarded; it remains in `crawl.pages` for evidence. Site categories collect the audited pages'
+`checks` and `skipped` entries; page-derived entries carry the page URL, so a consumer reading only
+the site category can see what was unchecked and why without opening every page. Category-level
+skips such as `category was not selected` or `no pages were audited` have no page URL.
 
 There is deliberately no aggregate quality score. Category counts are counts, not a weighted grade;
 checks that were not run are not treated as passes.

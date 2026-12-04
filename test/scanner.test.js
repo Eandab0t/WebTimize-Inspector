@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { after, before, test } from "node:test";
 import { createFixtureServer } from "../fixtures/site-server.js";
 import { createStaticServer } from "../src/core/local-server.js";
+import { RULE_GENERATION } from "../src/core/meta.js";
 import { runScan } from "../src/core/scanner.js";
 import { renderHtml } from "../src/report/report.js";
 
@@ -23,6 +26,7 @@ test("a scan records real browser, accessibility, SEO and security observations"
   });
   assert.equal(report.status, "complete");
   assert.equal(report.tool.name, "webtim-inspector");
+  assert.equal(report.tool.ruleGeneration, RULE_GENERATION);
   assert.match(report.environment.browser.version, /^\d+\.\d+/);
   assert.equal(report.categories.accessibility.status, "ok");
   assert.equal(report.categories.performance.metrics.lcpMs.count, 1);
@@ -62,8 +66,339 @@ test("the browser request guard blocks an SSRF metadata subresource", async () =
     runs: 1,
     timeoutMs: 20_000
   });
-  assert.ok(report.findings.some((finding) => finding.ruleId === "reliability.blocked-by-policy"));
-  assert.match(report.findings.find((finding) => finding.ruleId === "reliability.blocked-by-policy").evidence, /169\.254\.169\.254/);
+  const refusal = report.findings.find((finding) => finding.ruleId === "reliability.blocked-by-policy");
+  assert.ok(refusal);
+  assert.match(refusal.evidence, /169\.254\.169\.254/);
+  assert.equal(refusal.severity, "high");
+  assert.match(refusal.description, /blocked metadata address/);
+  const entry = (report.runs?.[0]?.blockedRequests || []).find((item) => /169\.254\.169\.254/.test(item.url));
+  assert.equal(entry?.cause, "policy");
+});
+
+test("an unresolvable hostname is a network failure, not a policy block", async () => {
+  const host = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>dns</title>` +
+      `<meta name="description" content="One dead third-party hostname."></head>` +
+      `<body><h1>dns</h1><img src="http://no-such-host.invalid/pixel.png" alt="dead" width="8" height="8"></body></html>`);
+  });
+  await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
+  try {
+    const report = await runScan({
+      url: `http://127.0.0.1:${host.address().port}/`,
+      allowPrivate: true,
+      categories: ["reliability"],
+      runs: 1,
+      timeoutMs: 20_000
+    });
+    assert.equal(report.status, "complete");
+    const entry = (report.runs?.[0]?.blockedRequests || []).find((item) => /no-such-host\.invalid/.test(item.url));
+    assert.ok(entry, "the dead hostname was not recorded");
+    assert.equal(entry.cause, "network");
+    assert.match(entry.reason, /DNS lookup failed/);
+    const network = report.findings.filter((finding) => finding.title === "A browser request could not be resolved");
+    assert.ok(network.length > 0, `the dead hostname produced no network finding: ${JSON.stringify(report.findings.map((finding) => finding.ruleId))}`);
+    assert.equal(network[0].severity, "medium");
+    assert.match(network[0].description, /network failure, not a policy refusal/);
+    assert.ok(
+      !report.findings.some((finding) => finding.ruleId === "reliability.blocked-by-policy"),
+      "an unresolvable hostname must never be reported as a policy refusal"
+    );
+  } finally {
+    host.closeAllConnections();
+    await new Promise((resolve) => host.close(resolve));
+  }
+});
+
+test("a WebSocket denied by policy never opens and the scan still writes a report", async () => {
+  // A real WebSocket server proves the allowed socket actually opened, and that a denied socket
+  // reaching a server would be visible rather than inferred from silence.
+  const accepted = [];
+  const upgraded = [];
+  const wsServer = http.createServer((request, response) => response.end("websocket server"));
+  wsServer.on("upgrade", (request, socket) => {
+    upgraded.push(socket);
+    const key = String(request.headers["sec-websocket-key"] || "");
+    const accept = crypto.createHash("sha1")
+      .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write(["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket",
+      "Connection: Upgrade", `Sec-WebSocket-Accept: ${accept}`, "", ""].join("\r\n"));
+    accepted.push(request.url);
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => wsServer.listen(0, "127.0.0.1", resolve));
+  const wsPort = wsServer.address().port;
+
+  // The page reports what happened to each socket by POSTing back, because a denied socket that
+  // never opens produces no page-visible evidence on its own.
+  const events = [];
+  const pageServer = http.createServer((request, response) => {
+    if (request.method === "POST") {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => { events.push(body); response.writeHead(204).end(); });
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ws guard</title>` +
+      `<meta name="description" content="WebSocket policy regression"></head><body><h1>ws</h1>` +
+      `<p>fixture</p><script>
+      const allowed = new WebSocket("ws://127.0.0.1:${wsPort}/allowed");
+      allowed.onopen = () => fetch("/event", { method: "POST", body: "allowed-open" });
+      allowed.onerror = () => fetch("/event", { method: "POST", body: "allowed-error" });
+      const denied = new WebSocket("wss://169.254.169.254/denied");
+      denied.onopen = () => fetch("/event", { method: "POST", body: "denied-open" });
+      denied.onerror = () => fetch("/event", { method: "POST", body: "denied-error" });
+    </script></body></html>`);
+  });
+  await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+  try {
+    const report = await runScan({
+      url: `http://127.0.0.1:${pageServer.address().port}/`,
+      allowPrivate: true,
+      categories: ["reliability"],
+      runs: 1,
+      timeoutMs: 20_000
+    });
+    assert.equal(report.status, "complete");
+    assert.deepEqual(accepted, ["/allowed"], "only the allowed socket may reach a server");
+    assert.ok(events.includes("allowed-open"), `the allowed socket never opened: ${events.join(",")}`);
+    assert.ok(!events.includes("denied-open"), "a policy-denied socket must never open");
+    const blocked = report.findings.filter((finding) => finding.ruleId === "reliability.blocked-by-policy");
+    assert.ok(
+      blocked.some((finding) => /169\.254\.169\.254/.test(String(finding.evidence))),
+      `the denied WebSocket was not recorded: ${JSON.stringify(blocked)}`
+    );
+    const metadata = blocked.find((finding) => /169\.254\.169\.254/.test(String(finding.evidence)));
+    assert.equal(metadata.severity, "high");
+    assert.match(metadata.description, /blocked metadata address/);
+    const refusal = (report.runs?.[0]?.blockedRequests || [])
+      .find((entry) => /169\.254\.169\.254/.test(entry.url));
+    assert.equal(refusal?.cause, "policy");
+  } finally {
+    // An upgraded socket is not an HTTP connection, so closeAllConnections() does not end it and
+    // the server would never close.
+    for (const socket of upgraded) socket.destroy();
+    wsServer.closeAllConnections();
+    pageServer.closeAllConnections();
+    await new Promise((resolve) => wsServer.close(resolve));
+    await new Promise((resolve) => pageServer.close(resolve));
+  }
+});
+
+test("a wss hostname that does not resolve is a network failure, not a policy block", async () => {
+  // The WebSocket route runs policy.resolve before connecting, so a dead wss host is recorded just
+  // like a dead http one and must not be sold as a security refusal.
+  const events = [];
+  const pageServer = http.createServer((request, response) => {
+    if (request.method === "POST") {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => { events.push(body); response.writeHead(204).end(); });
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>wss dns</title>` +
+      `<meta name="description" content="A dead wss hostname against the policy."></head><body><h1>wss</h1>` +
+      `<script>
+      const socket = new WebSocket("wss://no-such-host.invalid/socket");
+      socket.onopen = () => fetch("/event", { method: "POST", body: "wss-open" });
+      socket.onclose = (event) => fetch("/event", { method: "POST", body: "wss-close-" + event.code });
+    </script></body></html>`);
+  });
+  await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+  try {
+    const report = await runScan({
+      url: `http://127.0.0.1:${pageServer.address().port}/`,
+      allowPrivate: true,
+      categories: ["reliability"],
+      runs: 1,
+      timeoutMs: 20_000
+    });
+    assert.equal(report.status, "complete");
+    const entry = (report.runs?.[0]?.blockedRequests || [])
+      .find((item) => /no-such-host\.invalid/.test(item.url));
+    assert.ok(entry, "the dead wss hostname was not recorded");
+    assert.equal(entry.cause, "network");
+    assert.match(entry.reason, /DNS lookup failed/);
+    const network = report.findings.filter((finding) => finding.title === "A browser request could not be resolved");
+    assert.ok(network.length > 0, `the dead wss hostname produced no network finding: ${JSON.stringify(report.findings.map((finding) => finding.ruleId))}`);
+    assert.equal(network[0].severity, "medium");
+    assert.ok(!events.includes("wss-open"), "a denied wss socket must never open");
+    assert.ok(
+      events.some((event) => event.startsWith("wss-close-")),
+      `the denied wss socket was not closed: ${events.join(",")}`
+    );
+    assert.ok(
+      !report.findings.some((finding) => finding.ruleId === "reliability.blocked-by-policy"),
+      "an unresolvable wss hostname must never be reported as a policy refusal"
+    );
+  } finally {
+    pageServer.closeAllConnections();
+    await new Promise((resolve) => pageServer.close(resolve));
+  }
+});
+
+test("an allowed WebSocket is carried by the validating proxy, not dialled by the driver", async () => {
+  // The proxy also sees CONNECTs from the browser's own traffic, so the socket's CONNECT is
+  // measured as a delta against the same page without one. If Playwright ever dialled
+  // `connectToServer()` from the Node driver, the socket would still reach its server but the
+  // proxy count would not move.
+  const accepted = [];
+  const upgraded = [];
+  const wsServer = http.createServer((request, response) => response.end("websocket server"));
+  wsServer.on("upgrade", (request, socket) => {
+    const key = String(request.headers["sec-websocket-key"] || "");
+    const accept = crypto.createHash("sha1")
+      .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write(["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket",
+      "Connection: Upgrade", `Sec-WebSocket-Accept: ${accept}`, "", ""].join("\r\n"));
+    accepted.push(request.url);
+    upgraded.push(socket);
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve) => wsServer.listen(0, "127.0.0.1", resolve));
+  const wsPort = wsServer.address().port;
+  const pageServer = http.createServer((request, response) => {
+    const socket = request.url.startsWith("/without")
+      ? ""
+      : `<script>new WebSocket("ws://127.0.0.1:${wsPort}/proxied");</script>`;
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ws proxy</title>` +
+      `<meta name="description" content="WebSocket proxy coverage"></head><body><h1>ws</h1>` +
+      `${socket}</body></html>`);
+  });
+  await new Promise((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+  const scan = (pathname) => runScan({
+    url: `http://127.0.0.1:${pageServer.address().port}${pathname}`,
+    allowPrivate: true,
+    categories: ["reliability"],
+    runs: 1,
+    timeoutMs: 20_000
+  });
+  try {
+    const baseline = (await scan("/without")).environment.networkBoundary;
+    const report = await scan("/with");
+    const carried = report.environment.networkBoundary;
+    assert.equal(report.status, "complete");
+    assert.deepEqual(accepted, ["/proxied"], "the allowed socket never reached its server");
+    assert.equal(carried.mode, "validating-proxy");
+    assert.ok(
+      carried.connections > baseline.connections,
+      `the proxy did not carry the WebSocket (baseline ${baseline.connections}, ` +
+      `with socket ${carried.connections}); a driver-side dial would look like this`
+    );
+    assert.ok(carried.httpRequests >= 1, `the page itself did not use the proxy: ${JSON.stringify(carried)}`);
+  } finally {
+    for (const socket of upgraded) socket.destroy();
+    wsServer.closeAllConnections();
+    pageServer.closeAllConnections();
+    await new Promise((resolve) => wsServer.close(resolve));
+    await new Promise((resolve) => pageServer.close(resolve));
+  }
+});
+
+test("an oversized response is a byte-limit cutoff, never a policy block", async () => {
+  // Plain-HTTP response bytes are capped by the validating proxy, which a route cannot see. No
+  // route-level size check may record a cutoff, and none may surface as a policy refusal.
+  const host = http.createServer((request, response) => {
+    if (request.url === "/big.js") {
+      const body = Buffer.from("/* big */\n" + "var filler = 1;\n".repeat(15000));
+      response.writeHead(200, { "content-type": "text/javascript", "content-length": body.length });
+      response.end(body);
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>byte cap</title>` +
+      `<meta name="description" content="An oversized response against a 64 KiB cap."></head>` +
+      `<body><h1>cap</h1><script src="/big.js"></script></body></html>`);
+  });
+  await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
+  try {
+    const report = await runScan({
+      url: `http://127.0.0.1:${host.address().port}/`,
+      allowPrivate: true,
+      categories: ["reliability"],
+      runs: 1,
+      maxBytes: 64 * 1024,
+      timeoutMs: 20_000
+    });
+    assert.equal(report.status, "complete");
+    assert.ok(
+      !report.findings.some((finding) => finding.ruleId === "reliability.blocked-by-policy"),
+      "a byte cutoff must never be reported as a policy refusal"
+    );
+    assert.ok(
+      !(report.runs?.[0]?.blockedRequests || []).some((entry) => /size limit/i.test(entry.reason)),
+      "no route may record a size cutoff it cannot measure"
+    );
+  } finally {
+    host.closeAllConnections();
+    await new Promise((resolve) => host.close(resolve));
+  }
+});
+
+test("a request-cap cutoff is a scan limit, not a policy block", async () => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64"
+  );
+  const images = Array.from({ length: 15 }, (_, index) =>
+    `<img src="/cap-${index + 1}.png" alt="pixel ${index + 1}" width="8" height="8">`).join("");
+  const host = http.createServer((request, response) => {
+    if (request.url.endsWith(".png")) {
+      response.writeHead(200, { "content-type": "image/png", "content-length": png.length });
+      response.end(png);
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>cap fixture</title>` +
+      `<meta name="description" content="Sixteen subresources against a ten request cap."></head>` +
+      `<body><h1>cap</h1>${images}</body></html>`);
+  });
+  await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
+  try {
+    const report = await runScan({
+      url: `http://127.0.0.1:${host.address().port}/`,
+      allowPrivate: true,
+      categories: ["reliability"],
+      runs: 1,
+      maxRequests: 10,
+      timeoutMs: 20_000
+    });
+    assert.equal(
+      report.status,
+      "partial",
+      "a scan cut short by the request cap must not claim complete coverage"
+    );
+    assert.equal(
+      report.findings.filter((finding) => finding.ruleId === "reliability.request-limit").length,
+      0,
+      "a coverage limit must never be counted as a page finding"
+    );
+    const notInspected = (report.runs?.[0]?.blockedRequests || []).filter((entry) => entry.cause === "limit");
+    assert.ok(notInspected.length > 0, "the cap must still record which requests it did not inspect");
+    assert.ok(
+      report.limitations.some((line) => /request limit/i.test(line) && /findings may be missing/i.test(line)),
+      `the report did not record the truncation as a limitation: ${JSON.stringify(report.limitations)}`
+    );
+    const truncationLine = report.limitations.find((line) => /request limit/i.test(line));
+    assert.ok(
+      truncationLine.includes(`before ${notInspected.length} further request(s)`),
+      `the limitation must state how many requests were left uninspected: ${truncationLine}`
+    );
+    assert.ok(
+      !report.categories.reliability.checks.some((check) => check.id === "reliability.request-limit"),
+      "a scan budget boundary is neither a finding nor an audit check"
+    );
+    assert.ok(
+      !report.findings.some((finding) => finding.ruleId === "reliability.blocked-by-policy"),
+      "a budget cutoff must never be reported as a policy refusal"
+    );
+  } finally {
+    host.closeAllConnections();
+    await new Promise((resolve) => host.close(resolve));
+  }
 });
 
 test("the browser cannot send WebRTC STUN traffic outside the validating proxy", async () => {
@@ -305,6 +640,75 @@ test("a host that mislabels xml, text, source map, manifest and wasm assets is r
       assert.ok(finding, requestPath);
       assert.match(finding.description, pattern, requestPath);
     }
+  } finally {
+    host.closeAllConnections();
+    await new Promise((resolve) => host.close(resolve));
+  }
+});
+
+test("a directory URL that serves JSON is not a MIME mismatch", async () => {
+  const host = http.createServer((request, response) => {
+    if (request.url === "/") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end("<!doctype html><html lang=\"en\"><head><title>Directory endpoint</title>" +
+        "<script src=\"/api/?mode=json\"></script></head><body><h1>Directory endpoint</h1></body></html>");
+      return;
+    }
+    if (request.url.startsWith("/api/")) {
+      response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      response.end('{"ok":true}');
+      return;
+    }
+    response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    response.end("not found");
+  });
+  await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
+  try {
+    const report = await runScan({
+      url: `http://127.0.0.1:${host.address().port}/`,
+      allowPrivate: true,
+      categories: ["reliability"],
+      runs: 1
+    });
+    const mismatches = report.findings.filter((finding) => finding.ruleId === "reliability.mime-mismatch");
+    assert.equal(mismatches.length, 0, "a trailing slash does not promise text/html");
+  } finally {
+    host.closeAllConnections();
+    await new Promise((resolve) => host.close(resolve));
+  }
+});
+
+test("browserless scans decode HTML and report a body-decode limitation", async () => {
+  const host = http.createServer((request, response) => {
+    if (request.url === "/") {
+      const body = gzipSync('<!doctype html><html lang="en"><head><title>Compressed</title></head>' +
+        '<body><h1>Compressed</h1><a href="/next">next</a></body></html>');
+      response.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-encoding": "gzip",
+        "content-length": String(body.length)
+      });
+      response.end(body);
+      return;
+    }
+    if (request.url === "/broken") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-encoding": "zstd" });
+      response.end('<a href="/next">next</a>');
+      return;
+    }
+    response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    response.end("not found");
+  });
+  await new Promise((resolve) => host.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${host.address().port}`;
+  try {
+    const good = await runScan({ url: `${base}/`, allowPrivate: true, categories: ["security"], runs: 1 });
+    assert.equal(good.page.linkSource, "html");
+    assert.ok(good.page.links.some((link) => link.href === `${base}/next`));
+
+    const broken = await runScan({ url: `${base}/broken`, allowPrivate: true, categories: ["security"], runs: 1 });
+    assert.equal(broken.page.links.length, 0);
+    assert.ok(broken.limitations.some((line) => /HTML response body could not be decoded/.test(line)));
   } finally {
     host.closeAllConnections();
     await new Promise((resolve) => host.close(resolve));

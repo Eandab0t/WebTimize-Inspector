@@ -294,9 +294,13 @@ async function pollJob(id) {
     return;
   }
   if (["done", "cancelled"].includes(body.job?.status) && body.report) {
-    setProgress(100, body.job.status === "cancelled" ? "Scan cancelled; partial report saved" : "Scan complete");
-    setJobState(body.job.status === "cancelled" ? "cancelled" : "complete", body.job.status === "cancelled" ? "Cancelled" : "Complete");
-    setText("#job-title", body.job.status === "cancelled" ? "Scan cancelled" : "Scan complete");
+    const cancelled = body.job.status === "cancelled";
+    // A capped report is `partial`, so the job panel must not claim complete coverage either.
+    const partial = !cancelled && body.report.status === "partial";
+    setProgress(100, body.job.message || (cancelled ? "Scan cancelled; partial report saved" : "Scan complete"));
+    setJobState(cancelled ? "cancelled" : partial ? "partial" : "complete",
+      cancelled ? "Cancelled" : partial ? "Partial" : "Complete");
+    setText("#job-title", cancelled ? "Scan cancelled" : partial ? "Scan finished with partial coverage" : "Scan complete");
     $("#cancel").disabled = true;
     setTimeout(() => $("#job-panel").classList.add("hidden"), 1000);
     showReport(body.report);

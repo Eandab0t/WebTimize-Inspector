@@ -231,6 +231,62 @@ test("comparison distinguishes new, absent and persistent findings", () => {
   assert.match(renderComparisonHtml(comparison), /New findings/);
 });
 
+test("comparison refuses reports from different rule generations", () => {
+  const finding = (id) => ({ id, title: id, severity: "low", ruleId: `test.${id}`, category: "test" });
+  const report = (scanId, generation) => ({
+    scanId,
+    target: { requestedUrl: "https://example.com" },
+    tool: { name: "webtim-inspector", version: "0.1.0", ruleGeneration: generation },
+    findings: [finding("same")],
+    categories: {}
+  });
+  const comparison = compareReports(report("before", 1), report("after", 2));
+  assert.equal(comparison.incomparable, true);
+  assert.equal(comparison.generationMismatch, true);
+  assert.deepEqual(comparison.added, []);
+  assert.deepEqual(comparison.resolved, []);
+  assert.deepEqual(comparison.persistent, []);
+  assert.match(comparison.reason, /different rule generations/);
+  assert.equal(comparison.caveat, comparison.reason);
+  const html = renderComparisonHtml(comparison);
+  assert.match(html, /Comparison refused/);
+  assert.doesNotMatch(html, /New findings/);
+});
+
+test("comparison refuses mixing a stamped report with an unmarked legacy report", () => {
+  const finding = { id: "same", title: "Same", severity: "low", ruleId: "test.same", category: "test" };
+  const stamped = {
+    scanId: "stamped", target: {}, findings: [finding], categories: {},
+    tool: { name: "webtim-inspector", version: "0.1.0", ruleGeneration: 1 }
+  };
+  const unmarked = { scanId: "unmarked", target: {}, findings: [finding], categories: {} };
+  for (const comparison of [compareReports(unmarked, stamped), compareReports(stamped, unmarked)]) {
+    assert.equal(comparison.generationMismatch, true);
+    assert.match(comparison.reason, /unmarked/);
+    assert.deepEqual(comparison.added, []);
+    assert.deepEqual(comparison.resolved, []);
+  }
+});
+
+test("comparison keeps diffing two stamped reports from the same rule generation", () => {
+  const finding = (id) => ({ id, title: id, severity: "low", ruleId: `test.${id}`, category: "test" });
+  const report = (scanId, findings) => ({
+    scanId, target: {}, findings, categories: {},
+    tool: { name: "webtim-inspector", version: "0.1.0", ruleGeneration: 1 }
+  });
+  const comparison = compareReports(
+    report("before", [finding("same"), finding("gone")]),
+    report("after", [finding("same"), finding("new")])
+  );
+  assert.equal(comparison.generationMismatch, undefined);
+  assert.equal(comparison.incomparable, undefined);
+  assert.equal(comparison.added.length, 1);
+  assert.equal(comparison.added[0].id, "new");
+  assert.equal(comparison.resolved.length, 1);
+  assert.equal(comparison.resolved[0].id, "gone");
+  assert.equal(comparison.persistent.length, 1);
+});
+
 test("site comparison keeps findings on unscanned pages out of resolved", () => {
   const finding = (id, pages) => ({
     id, title: id, severity: "medium", ruleId: `test.${id}`, category: "test", affectedPages: pages

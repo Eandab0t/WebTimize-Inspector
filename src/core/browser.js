@@ -234,7 +234,6 @@ export async function auditBrowser({
         acceptDownloads: false
       });
       await context.addInitScript(DISABLE_WEBRTC);
-      const page = await context.newPage();
       const consoleMessages = [];
       const pageErrors = [];
       const failedRequests = [];
@@ -242,11 +241,37 @@ export async function auditBrowser({
       const blockedRequests = [];
       let requestCount = 0;
 
+      // WebSockets bypass `context.route`, so they are gated here instead. A routed socket dials
+      // nothing until `connectToServer()`: Playwright's page-side mock then opens it with the page's
+      // own native WebSocket, so allowed sockets still follow the browser's proxy rules (the launch
+      // proxy for non-loopback) and a denied URL is never dialled. The policy only parses http(s),
+      // so ws/wss are mapped to their http(s) equivalents before its host, credential, port and
+      // address checks run - no rule is relaxed here.
+      await context.routeWebSocket(/.*/, (socket) => {
+        // Playwright builds this URL from the page's `new URL()`, so it is absolute and valid.
+        return policy.resolve(socket.url().replace(/^ws/, "http")).then(
+          () => socket.connectToServer(),
+          (error) => {
+            // Same split as the request route: an unresolvable host is a network failure. The socket
+            // is refused either way, so this changes the label, not the control.
+            const networkFailure = error.code === "DNS_ERROR" || error.code === "DNS_EMPTY";
+            blockedRequests.push({
+              url: socket.url(),
+              reason: error.message,
+              cause: networkFailure ? "network" : "policy"
+            });
+            return socket.close({ code: 1008, reason: "blocked by Inspector policy" });
+          }
+        );
+      });
+      const page = await context.newPage();
+
       await context.route("**/*", async (route) => {
         const request = route.request();
         requestCount += 1;
         if (requestCount > maxRequests) {
-          blockedRequests.push({ url: request.url(), reason: "request limit reached" });
+          // Tagged so the report can call this a scan budget boundary rather than a policy refusal.
+          blockedRequests.push({ url: request.url(), reason: "request limit reached", cause: "limit" });
           await route.abort("blockedbyclient").catch(() => {});
           return;
         }
@@ -257,16 +282,22 @@ export async function auditBrowser({
         try {
           await policy.resolve(request.url());
         } catch (error) {
-          blockedRequests.push({ url: request.url(), reason: error.message });
+          // The connection is refused either way; only the label differs. An unresolvable host is a
+          // network failure, while every other rejection (private/metadata address, scheme, URL
+          // shape) is a policy refusal.
+          const networkFailure = error.code === "DNS_ERROR" || error.code === "DNS_EMPTY";
+          blockedRequests.push({
+            url: request.url(),
+            reason: error.message,
+            cause: networkFailure ? "network" : "policy"
+          });
           await route.abort("blockedbyclient").catch(() => {});
           return;
         }
-        const contentLength = Number(request.headers()["content-length"] || 0);
-        if (contentLength > maxBytes) {
-          blockedRequests.push({ url: request.url(), reason: "response size limit reached" });
-          await route.abort("blockedbyclient").catch(() => {});
-          return;
-        }
+        // No byte check belongs here: a route only sees the request, and Chrome never exposes the
+        // request's content-length to Playwright, so this was always 0 > maxBytes. Response bytes
+        // are enforced by the validating proxy (src/core/proxy.js) for plain HTTP and by
+        // requestSafe (src/core/url-policy.js) for the scanner's own fetches.
         await route.continue().catch(() => {});
       });
 
@@ -282,11 +313,12 @@ export async function auditBrowser({
         stack: String(error.stack || "").slice(0, 2000)
       }));
       page.on("requestfailed", (request) => {
-        failedRequests.push({
-          url: request.url(),
-          type: request.resourceType(),
-          error: request.failure()?.errorText || "request failed"
-        });
+        const error = request.failure()?.errorText || "request failed";
+        // A request the scanner itself aborted is already reported once from `blockedRequests`
+        // (cap, policy or network). Its abort marker is not a second, independent failure. A real
+        // page-level block does not carry the `.Inspector` reason and is still recorded.
+        if (error.includes("ERR_BLOCKED_BY_CLIENT.Inspector")) return;
+        failedRequests.push({ url: request.url(), type: request.resourceType(), error });
       });
       page.on("response", async (response) => {
         try {
@@ -298,12 +330,6 @@ export async function auditBrowser({
         } catch {
           // The page or response was closed while reading headers.
         }
-      });
-      page.on("websocket", (socket) => {
-        policy.resolve(socket.url()).catch((error) => {
-          blockedRequests.push({ url: socket.url(), reason: error.message });
-          socket.close({ code: 1008, reason: "blocked by Inspector policy" }).catch(() => {});
-        });
       });
 
       await page.addInitScript(INIT_PERFORMANCE);

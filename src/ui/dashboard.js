@@ -17,7 +17,9 @@ const CSS = await fs.readFile(path.join(PUBLIC, "style.css"), "utf8");
 const APP = await fs.readFile(path.join(PUBLIC, "app.js"), "utf8");
 const LOGO = await fs.readFile(path.join(PUBLIC, "webtimize-logo.png"));
 const jobs = new Map();
-const reports = new Map();
+// Reports live in this process only. Exported so a test can seed one from another rule generation;
+// no HTTP route accepts a report from a caller.
+export const reports = new Map();
 let activeJob = null;
 
 function securityHeaders(response, contentType) {
@@ -146,7 +148,11 @@ async function executeJob(job, payload, onDone) {
     reports.set(report.scanId, report);
     job.status = job.controller.signal.aborted ? "cancelled" : "done";
     job.progress = 100;
-    job.message = job.status === "cancelled" ? "Scan cancelled; partial report saved" : "Scan complete";
+    // The request cap can leave a report `partial`: the job finished, but calling that complete
+    // would overstate coverage next to the partial result badge.
+    job.message = job.status === "cancelled" ? "Scan cancelled; partial report saved"
+      : report.status === "partial" ? "Scan finished with partial coverage"
+        : "Scan complete";
     job.reportId = report.scanId;
     onDone(report);
   } catch (error) {

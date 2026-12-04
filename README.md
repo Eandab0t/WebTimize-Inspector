@@ -73,7 +73,9 @@ Defaults are enforced in code:
 Scope is the starting URL's exact origin. Sibling subdomains and external domains are not crawled.
 Redirects and sitemap URLs are checked against the same URL policy. Query strings are retained;
 fragments, default ports and dot segments are normalized. A page can be `completed`, `redirected`,
-`robots-skipped`, `limit-skipped`, `timed-out`, `failed`, `blocked` or `inconclusive`.
+`truncated`, `robots-skipped`, `limit-skipped`, `timed-out`, `failed`, `blocked` or `inconclusive`;
+`truncated` is a page the request cap cut short after it was audited, so its findings stand but its
+coverage does not.
 
 robots.txt is parsed as RFC 9309-style groups with wildcard and `$` support. A 4xx response permits
 crawling; a 5xx or network failure is treated as complete disallow. Sitemap indexes are bounded and
@@ -89,7 +91,7 @@ inspector scan <url> [options]
 inspector scan --local-dir <path> [options]
 inspector crawl <url> [options]
 inspector crawl --local-dir <path> [options]
-inspector compare <before.json> <after.json> [--json <path>] [--html <path>]
+inspector compare <before.json> <after.json> [--json <path>] [--html <path>] [--fail-on added]
 inspector verify <manifest.json> <base-url> [--json <path>] [--allow-private]
 inspector dashboard [--port 4173]
 ```
@@ -124,11 +126,23 @@ Crawl options:
 --page-pacing 250         delay between page starts
 ```
 
+Compare options:
+
+```text
+--fail-on added           exit 3 when the reports share a scope and new findings appeared
+```
+
+`compare` exits `4` and prints the reason instead of a resolved/added diff when the two reports
+come from different rule generations (`tool.ruleGeneration`), or when only one of them carries the
+stamp. Two reports that both predate the stamp keep the previous behaviour.
+
 `--allow-private` is an explicit escape hatch for intentional local testing. It does not permit
 cloud metadata addresses. A local-project scan serves the selected directory on a temporary
 loopback port and closes it after the scan.
 
-Exit codes: `0` complete/partial scan, `2` invalid input, `3` failed scan or verification failure.
+Exit codes: `0` complete/partial scan, `2` invalid input, `3` failed scan, verification failure or
+failed compare gate (`--fail-on added`), `4` comparison refused because the reports come from
+different rule generations.
 
 ## Dashboard
 

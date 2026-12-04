@@ -58,6 +58,14 @@ the same report object; the HTML report embeds a copy of the JSON for reproducib
 }
 ```
 
+`status` is `complete`, `partial` or `failed`. `partial` means the scan ran but its coverage is
+incomplete: the browser audit or the HTTP request failed, or the request cap stopped resources from
+being inspected. A scan cut short that way is never presented as `complete`. Inspector decodes the
+main HTML body before browserless link discovery; the body is not embedded in the report. The HTTP
+summary's `bodyError` is non-null only when that decode failed, in which case browserless link
+discovery is unavailable and `limitations` says so. The HTTP summary reports no transfer-size or
+content-length field; page transfer bytes remain part of the performance observation.
+
 ## Finding shape
 
 ```json
@@ -112,9 +120,12 @@ same category and finding fields:
 ```
 
 Each `crawl.pages` entry retains the page URL, depth, discovery source, final URL, HTTP status,
-requests/bytes, duration, page state, findings, category results and browser environment. `state` is
-one of `completed`, `redirected`, `robots-skipped`, `limit-skipped`, `timed-out`, `failed`,
-`blocked`, `inconclusive` or `cancelled`. `crawl.skipped` contains candidates that were not started,
+requests/bytes, `truncatedRequests` (requests left uninspected after the request cap), duration, page
+state, findings, category results and browser environment. `state` is
+one of `completed`, `redirected`, `truncated`, `robots-skipped`, `limit-skipped`, `timed-out`,
+`failed`, `blocked`, `inconclusive` or `cancelled`. `truncated` means the page was audited and its
+findings stand, but the per-page request cap stopped some of its resources from being inspected
+(`truncatedRequests`), so its coverage is partial. `crawl.skipped` contains candidates that were not started,
 with a reason such as maximum depth, page count, time or budget.
 
 Top-level site findings are aggregates. They retain the first observation's description, severity,
@@ -125,8 +136,13 @@ confidence and evidence, and add:
 - `pageCount`: number of distinct affected pages.
 
 Aggregation key: `ruleId` + `title` + `severity`. Failed, blocked, timed-out, robots-skipped and
-limit-skipped pages do not contribute findings. `summary.mostCommon` lists the aggregates with the
-widest page coverage. There is still no website score.
+limit-skipped pages do not contribute findings. Reaching the request cap is not a finding: it is
+recorded in `limitations` and in each page's `truncatedRequests`, because the scanner stopped early
+rather than observing a page defect. A single-page scan in that state reports `status: "partial"`,
+and a site report containing any truncated page is `partial` too; the cap's own limits are unchanged.
+`summary.mostCommon` lists one entry per rule id, ordered by the number of distinct pages affected;
+page counts are unioned across element-level aggregates, so the same rule id never appears twice.
+There is still no website score.
 
 ## Severity and confidence
 
@@ -152,7 +168,12 @@ Each category contains:
 - `caveat`: category-specific interpretation;
 - category-specific metrics/origins/link counts.
 
-A skipped check is never converted into a pass. `summary.categories` contains counts, not a score.
+In a site report, each category's `checks` and `skipped` arrays collect the entries from every
+audited page and add a `page` URL to each page-derived entry. Values and reasons remain
+page-specific, so the same check id can appear once per page. Category-level skips such as
+`category was not selected` or `no pages were audited` have no `page`. The per-page copies remain
+authoritative in `crawl.pages`. A skipped check is never converted into a pass.
+`summary.categories` repeats the status/counts and the same check/skip arrays; it is not a score.
 
 ## No universal score
 
@@ -192,6 +213,18 @@ Absence is not independent proof that a fix worked. Re-run the scan and verify t
 ## Versioning
 
 - `schemaVersion` increments on a breaking shape change.
+- Version 1 accepts additive changes without a bump: new optional fields (`crawl`, `crawl.pages`,
+  `truncatedRequests`, `coverage.truncated`) and new values in an existing enumeration (page state
+  `truncated`) keep `schemaVersion: 1`, and `status` only uses its documented `complete`, `partial`
+  and `failed` values (a scan cut short by the request cap is `partial`, as a failed browser audit
+  already was). A consumer must tolerate fields and enumerated values it does not know; removing or
+  renaming a field, or changing what an existing value means, is the breaking change that bumps the
+  version.
+- `tool.ruleGeneration` identifies the rule ids and severities that classified the findings. Scans
+  and crawls from different generations cannot be compared: `compare` refuses the pair with exit
+  `4` and the dashboard's `/api/compare` returns `generationMismatch: true` with empty
+  added/resolved lists. A report without the stamp and a stamped report are also refused; two
+  unstamped reports are treated as compatible because their generations cannot be shown to differ.
 - Tool and axe versions are recorded with findings where applicable.
 - Unknown manifest schema versions, and a digest declaration `verify` cannot compute
   (`hash_algorithm` other than `sha256`, `hash_length` other than 8), are rejected rather than

@@ -1,3 +1,4 @@
+import { decodeBody } from "./decode.js";
 import { requestSafe } from "./url-policy.js";
 
 function header(headers, name) {
@@ -44,14 +45,27 @@ function safeHeaders(headers) {
 
 async function optionalText(url, policy, { timeoutMs, maxBytes }) {
   try {
-    const result = await requestSafe(url, { policy, timeoutMs, maxBytes: Math.min(maxBytes, 512 * 1024) });
-    return {
-      url: result.url,
-      status: result.status,
-      contentType: header(result.headers, "content-type"),
-      text: result.body.toString("utf8").slice(0, 256 * 1024),
-      error: null
-    };
+    // Ask for identity, but decode from the response header too: a host may compress anyway.
+    // Scanning encoded bytes reported an empty sitemap (and a false `seo.sitemap-without-loc`).
+    const limit = Math.min(maxBytes, 512 * 1024);
+    const result = await requestSafe(url, {
+      policy,
+      timeoutMs,
+      maxBytes: limit,
+      headers: { "accept-encoding": "identity" }
+    });
+    const contentType = header(result.headers, "content-type");
+    try {
+      const text = decodeBody(
+        result.body,
+        header(result.headers, "content-encoding"),
+        limit,
+        "cannot read the response as text"
+      ).toString("utf8").slice(0, 256 * 1024);
+      return { url: result.url, status: result.status, contentType, text, error: null };
+    } catch (error) {
+      return { url: result.url, status: result.status, contentType, text: null, error: error.message };
+    }
   } catch (error) {
     return { url, status: null, contentType: null, text: null, error: error.message };
   }
@@ -66,6 +80,20 @@ export async function inspectHttp(url, policy, {
     const result = await requestSafe(url, { policy, timeoutMs, maxBytes });
     const finalUrl = result.url;
     const origin = new URL(finalUrl).origin;
+    let body = null;
+    let bodyError = null;
+    try {
+      body = decodeBody(
+        result.body,
+        header(result.headers, "content-encoding"),
+        maxBytes,
+        "cannot read the response body"
+      );
+    } catch (error) {
+      // Do not hand encoded bytes to the HTML-link fallback: it would parse binary as text and
+      // silently discover nothing. The browser crawl remains usable; this is a coverage limitation.
+      bodyError = error.message;
+    }
     const [robots, sitemap] = await Promise.all([
       optionalText(new URL("/robots.txt", origin).href, policy, { timeoutMs, maxBytes }),
       optionalText(new URL("/sitemap.xml", origin).href, policy, { timeoutMs, maxBytes })
@@ -81,8 +109,8 @@ export async function inspectHttp(url, policy, {
       rawHeaders: result.headers,
       cookies: parseCookies(result.headers["set-cookie"]),
       tls: result.tls,
-      contentLength: result.body.length,
-      body: result.body,
+      body,
+      bodyError,
       contentType: header(result.headers, "content-type"),
       robots,
       sitemap,
@@ -100,8 +128,8 @@ export async function inspectHttp(url, policy, {
       rawHeaders: {},
       cookies: [],
       tls: null,
-      contentLength: 0,
       body: null,
+      bodyError: null,
       contentType: null,
       robots: null,
       sitemap: null,

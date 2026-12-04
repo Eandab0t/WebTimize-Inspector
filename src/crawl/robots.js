@@ -1,3 +1,4 @@
+import { decodeBody } from "../core/decode.js";
 import { requestSafe } from "../core/url-policy.js";
 
 const MAX_ROBOTS_BYTES = 512 * 1024;
@@ -95,7 +96,13 @@ export async function fetchRobots(origin, policy, {
       headers: { "user-agent": userAgent, "accept-encoding": "identity" }
     });
     if (response.status >= 200 && response.status < 300) {
-      const parsed = parseRobots(response.body.toString("utf8"));
+      const text = decodeBody(
+        response.body,
+        response.headers["content-encoding"],
+        MAX_ROBOTS_BYTES,
+        "cannot read robots.txt"
+      ).toString("utf8");
+      const parsed = parseRobots(text);
       return {
         url,
         finalUrl: response.url,

@@ -11,7 +11,7 @@ import { auditBrowser } from "./browser.js";
 import { sortFindings, summarizeCategories, countFindings } from "./findings.js";
 import { UrlPolicy } from "./url-policy.js";
 import { parseViewport } from "./util.js";
-import { VERSION, REPORT_SCHEMA_VERSION } from "./meta.js";
+import { VERSION, REPORT_SCHEMA_VERSION, RULE_GENERATION } from "./meta.js";
 
 export const CATEGORY_NAMES = ["performance", "accessibility", "seo", "security", "reliability", "privacy"];
 
@@ -45,7 +45,7 @@ function dedupe(findings) {
   });
 }
 
-function limitationsFor(browserError) {
+function limitationsFor(browserError, truncatedRequests = 0, httpBodyError = null) {
   const limitations = [
     "Synthetic lab measurements are not field Core Web Vitals and do not represent the 75th percentile of real users.",
     "Automated axe checks cannot establish WCAG 2.2 conformance; keyboard, screen-reader and manual interaction checks remain required.",
@@ -56,6 +56,17 @@ function limitationsFor(browserError) {
     "Resource timings for cross-origin resources may be incomplete without Timing-Allow-Origin."
   ];
   if (browserError) limitations.push(`Browser audit unavailable: ${browserError}`);
+  if (httpBodyError) {
+    limitations.push(
+      `The HTML response body could not be decoded (${httpBodyError}); HTTP-level link discovery was unavailable.`
+    );
+  }
+  if (truncatedRequests > 0) {
+    limitations.push(
+      `The request limit stopped the scan before ${truncatedRequests} further request(s) were inspected; ` +
+      "coverage is partial and findings may be missing. Re-run with a higher --max-requests if those resources matter."
+    );
+  }
   return limitations;
 }
 
@@ -169,7 +180,12 @@ export async function runScan(input = {}) {
   const fallbackLinks = firstPage ? [] : linksFromHtml(http.body, http.finalUrl || targetUrl);
   const pageLinks = firstPage?.links || fallbackLinks;
   const completedAt = new Date().toISOString();
-  const status = !http.ok && !browser ? "failed" : (browserError || !http.ok ? "partial" : "complete");
+  const truncatedRequests = (browser?.runs || []).reduce(
+    (total, run) => total + (run.blockedRequests || []).filter((entry) => entry.cause === "limit").length, 0);
+  // A cap cut-off is complete for what was inspected but not complete coverage: the report says so
+  // in `limitations`, so `status` must not claim otherwise.
+  const status = !http.ok && !browser ? "failed"
+    : (browserError || !http.ok || truncatedRequests > 0 ? "partial" : "complete");
   const categories = Object.fromEntries(CATEGORY_NAMES.map((name) => [name, {
     status: results[name].status,
     findings: results[name].findings || [],
@@ -183,7 +199,7 @@ export async function runScan(input = {}) {
 
   return {
     schemaVersion: REPORT_SCHEMA_VERSION,
-    tool: { name: "webtim-inspector", version: VERSION },
+    tool: { name: "webtim-inspector", version: VERSION, ruleGeneration: RULE_GENERATION },
     scanId,
     status,
     startedAt,
@@ -224,7 +240,7 @@ export async function runScan(input = {}) {
       screenshot: browser?.runs?.find((run) => run.screenshot)?.screenshot || null,
       rawBrowserArtifactsIncluded: false
     },
-    limitations: limitationsFor(browserError),
+    limitations: limitationsFor(browserError, truncatedRequests, http.bodyError),
     http: http.ok ? {
       status: http.status,
       durationMs: http.durationMs,
@@ -233,7 +249,8 @@ export async function runScan(input = {}) {
       cookies: http.cookies,
       tls: http.tls,
       robots: http.robots ? { url: http.robots.url, status: http.robots.status, error: http.robots.error } : null,
-      sitemap: http.sitemap ? { url: http.sitemap.url, status: http.sitemap.status, error: http.sitemap.error } : null
+      sitemap: http.sitemap ? { url: http.sitemap.url, status: http.sitemap.status, error: http.sitemap.error } : null,
+      bodyError: http.bodyError || null
     } : { error: http.error },
     runs: browser?.runs?.map((run) => ({
       run: run.run,

@@ -267,6 +267,17 @@ function bareHostname(url) {
   return url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
 }
 
+/**
+ * Read TLS details as soon as the socket has them. A kept-alive TLS socket has
+ * already fired `secureConnect`, so waiting for it again would attach a listener
+ * that never runs; repeated requests then accumulate listeners on the one socket
+ * and report no certificate for the reused connection.
+ */
+export function captureTlsWhenReady(socket, capture) {
+  if (socket.connecting) socket.once("secureConnect", capture);
+  else capture();
+}
+
 export async function requestSafe(rawUrl, {
   policy = new UrlPolicy(),
   maxRedirects = 5,
@@ -352,7 +363,7 @@ function requestOnce(url, { policy, maxBytes, timeoutMs, method, headers, redire
     });
     if (url.protocol === "https:") {
       request.on("socket", (socket) => {
-        socket.once("secureConnect", () => {
+        captureTlsWhenReady(socket, () => {
           try {
             const certificate = socket.getPeerCertificate();
             tls = {

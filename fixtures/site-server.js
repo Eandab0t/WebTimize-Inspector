@@ -67,7 +67,7 @@ function send(response, status, body, headers = {}) {
   response.end(buffer);
 }
 
-export function createFixtureServer({ host = "127.0.0.1", port = 0 } = {}) {
+export function createFixtureServer({ host = "127.0.0.1", port = 0, alwaysGzipSitemap = false, sitemapEncoding = null } = {}) {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, `http://${host}`);
     const base = `http://${request.headers.host || `${host}:${server.address().port}`}`;
@@ -114,6 +114,19 @@ export function createFixtureServer({ host = "127.0.0.1", port = 0 } = {}) {
     }
     if (url.pathname === "/sitemap.xml") {
       const body = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/</loc></url><url><loc>${base}/docs/</loc></url><url><loc>${base}/crawl/</loc></url><url><loc>${base}/private/</loc></url></urlset>`;
+      if (sitemapEncoding) {
+        return send(response, 200, "encoded sitemap placeholder", {
+          "content-type": "application/xml; charset=utf-8",
+          "content-encoding": sitemapEncoding
+        });
+      }
+      if (alwaysGzipSitemap || (request.headers["accept-encoding"] || "").includes("gzip")) {
+        return send(response, 200, gzipSync(body), {
+          "content-type": "application/xml; charset=utf-8",
+          "content-encoding": "gzip",
+          vary: "Accept-Encoding"
+        });
+      }
       return send(response, 200, body, { "content-type": "application/xml; charset=utf-8" });
     }
     // Sent as a whitespace-only Location. HTTP parsers strip optional whitespace from field values,

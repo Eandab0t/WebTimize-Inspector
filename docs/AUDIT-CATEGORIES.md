@@ -66,6 +66,11 @@ brute-force or destructive test is performed.
 Observed: navigation failure, page exceptions, failed requests, HTTP error responses, zero-size
 images, MIME mismatches, horizontal overflow and redirect chains.
 
+Reaching the request cap stops the scan, so it is recorded as `status: partial` and a report
+limitation (with the number of requests left uninspected and the URLs in `runs[].blockedRequests`),
+not as a finding or an audit check. A page cut short by the cap has not been shown to have a problem;
+only part of it was inspected.
+
 One Chrome run at one viewport does not establish cross-browser compatibility. Interaction tests are
 manual unless a future explicit test mode is added.
 
@@ -85,10 +90,13 @@ checks can be silent about issues they cannot observe; silence is not a pass.
 
 A site crawl runs these same category analyzers for each eligible page; it does not create a second
 set of audit rules. Findings repeated at the same severity and rule are grouped into a site-level
-aggregate with the affected page URLs. Failed and skipped pages are not included in aggregate
+aggregate with the affected page URLs. The site category also collects each audited page's checks
+and skips, tagged with the page URL, so the site-level view does not hide what was unchecked. Failed and skipped pages are not included in aggregate
 findings and are never presented as passing pages.
 
-Each page records a state: completed, redirected, robots-skipped, limit-skipped, timed-out, failed,
-blocked, inconclusive or cancelled. The report also records discovered/audited/skipped/failed counts,
+Each page records a state: completed, redirected, truncated (audited, but the request cap left some
+resources uninspected), robots-skipped, limit-skipped, timed-out, failed, blocked, inconclusive or
+cancelled. A page that hit the request cap is never reported as completed, and a single-page scan in
+the same situation is `status: partial`; the cap itself is unchanged. The report also records discovered/audited/skipped/failed counts,
 robots and sitemap status, the applied limits, and the crawl's limitations. A bounded crawl is a
 sample of reachable pages, not a complete-site audit, and no overall score is calculated.

@@ -123,10 +123,10 @@ function categorySection(name, category) {
     ? findings.map(findingCard).join("")
     : `<p class="empty">No findings in this category for this scan.</p>`;
   const skippedHtml = skipped.length
-    ? `<details><summary>${skipped.length} skipped or limited check(s)</summary><ul>${skipped.map((item) => `<li><strong>${escapeHtml(item.check)}:</strong> ${escapeHtml(item.reason)}</li>`).join("")}</ul></details>`
+    ? `<details><summary>${skipped.length} skipped or limited check(s)</summary><ul>${skipped.map((item) => `<li><strong>${escapeHtml(item.check)}:</strong> ${escapeHtml(item.reason)}${item.page ? ` — ${escapeHtml(item.page)}` : ""}</li>`).join("")}</ul></details>`
     : "";
   const checksHtml = checks.length
-    ? `<details><summary>${checks.length} check(s)</summary><ul>${checks.map((item) => `<li><code>${escapeHtml(item.id)}</code> — ${escapeHtml(item.status)}${item.value !== undefined ? ` (${escapeHtml(item.value)}${item.unit ? ` ${escapeHtml(item.unit)}` : ""})` : ""}${item.reason ? `: ${escapeHtml(item.reason)}` : ""}</li>`).join("")}</ul></details>`
+    ? `<details><summary>${checks.length} check(s)</summary><ul>${checks.map((item) => `<li><code>${escapeHtml(item.id)}</code> — ${escapeHtml(item.status)}${item.value !== undefined ? ` (${escapeHtml(item.value)}${item.unit ? ` ${escapeHtml(item.unit)}` : ""})` : ""}${item.reason ? `: ${escapeHtml(item.reason)}` : ""}${item.page ? ` — ${escapeHtml(item.page)}` : ""}</li>`).join("")}</ul></details>`
     : "";
   return `<section class="category" id="category-${escapeHtml(name)}">
     <div class="category-head"><h2>${escapeHtml(name[0].toUpperCase() + name.slice(1))}</h2><span class="badge">${count} finding${count === 1 ? "" : "s"}</span></div>
@@ -245,6 +245,34 @@ export function renderCli(report) {
 
 export function compareReports(before, after) {
   if (!before?.findings || !after?.findings) throw new Error("both files must be WebTimize Inspector reports");
+  // A rule generation identifies the rule ids and severities that produced the findings. Reports
+  // from different generations cannot be diffed: a reclassification (for example a request-cap
+  // cutoff moving from blocked-by-policy to request-limit) would show up as both resolved and
+  // added. Reports written before the stamp existed are treated as unmarked; two unmarked reports
+  // keep the historical behaviour, but an unmarked report against a stamped one is refused
+  // because their generations cannot be shown to match.
+  const generationOf = (report) => {
+    const value = report?.tool?.ruleGeneration;
+    return Number.isInteger(value) ? value : null;
+  };
+  const beforeGeneration = generationOf(before);
+  const afterGeneration = generationOf(after);
+  if (beforeGeneration !== afterGeneration) {
+    const label = (generation) => generation === null ? "unmarked" : `generation ${generation}`;
+    const reason = `Cannot compare reports from different rule generations (before: ${label(beforeGeneration)}, after: ${label(afterGeneration)}): rule ids and severities changed between them, so reclassified findings would be reported as added and resolved. Re-scan both reports with the same Inspector version.`;
+    return {
+      before: { scanId: before.scanId, target: before.target?.requestedUrl, startedAt: before.startedAt, total: before.findings.length },
+      after: { scanId: after.scanId, target: after.target?.requestedUrl, startedAt: after.startedAt, total: after.findings.length },
+      added: [],
+      resolved: [],
+      persistent: [],
+      incomparable: true,
+      generationMismatch: true,
+      reason,
+      metricDelta: {},
+      caveat: reason
+    };
+  }
   const beforeIds = new Map(before.findings.map((finding) => [finding.id, finding]));
   const afterIds = new Map(after.findings.map((finding) => [finding.id, finding]));
   const beforeSite = Boolean(before.crawl);
@@ -311,6 +339,19 @@ export function renderComparisonHtml(comparison) {
   const list = (findings) => findings.length
     ? `<ul>${findings.map((finding) => `<li><span class="pill">${escapeHtml(finding.severity)}</span> ${escapeHtml(finding.title)} <code>${escapeHtml(finding.ruleId)}</code></li>`).join("")}</ul>`
     : "<p>None.</p>";
+  // A refused pair has no valid diff, so the document shows the refusal instead of zeroed
+  // resolved/added sections that could be read as a clean result.
+  const sections = comparison.generationMismatch
+    ? `<p class="caveat"><strong>Comparison refused.</strong> ${escapeHtml(comparison.reason)}</p>`
+    : `<p class="caveat">${escapeHtml(comparison.caveat)}</p>
+<h2>New findings (${comparison.added.length})</h2>${list(comparison.added)}
+<h2>Absent from the second report (${comparison.resolved.length})</h2>${list(comparison.resolved)}
+<h2>Still present (${comparison.persistent.length})</h2>${list(comparison.persistent)}
+${comparison.newlyAffected ? `<h2>Newly affected pages (${comparison.newlyAffected.length})</h2>${list(comparison.newlyAffected)}` : ""}
+${comparison.noLongerAffected ? `<h2>No-longer-affected pages (${comparison.noLongerAffected.length})</h2>${list(comparison.noLongerAffected)}` : ""}
+${comparison.notScanned ? `<h2>Pages not scanned in the later run (${comparison.notScanned.length})</h2><ul>${comparison.notScanned.map((page) => `<li>${escapeHtml(page)}</li>`).join("")}</ul>` : ""}
+${comparison.unscannedFindings ? `<h2>Findings on unscanned pages (${comparison.unscannedFindings.length})</h2>${list(comparison.unscannedFindings)}` : ""}
+<h2>Performance median deltas</h2><pre>${escapeHtml(JSON.stringify(comparison.metricDelta, null, 2))}</pre>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WebTimize comparison</title>
 <style>${REPORT_CSS}
 main { max-width:900px; }
@@ -320,14 +361,6 @@ h2 { margin-top:26px; }
 <header><p class="eyebrow">WebTimize report</p><h1>Inspector comparison</h1></header>
 <p><strong>Before:</strong> ${escapeHtml(comparison.before.target || "")} (${comparison.before.total} findings)<br>
 <strong>After:</strong> ${escapeHtml(comparison.after.target || "")} (${comparison.after.total} findings)</p>
-<p class="caveat">${escapeHtml(comparison.caveat)}</p>
-<h2>New findings (${comparison.added.length})</h2>${list(comparison.added)}
-<h2>Absent from the second report (${comparison.resolved.length})</h2>${list(comparison.resolved)}
-<h2>Still present (${comparison.persistent.length})</h2>${list(comparison.persistent)}
-${comparison.newlyAffected ? `<h2>Newly affected pages (${comparison.newlyAffected.length})</h2>${list(comparison.newlyAffected)}` : ""}
-${comparison.noLongerAffected ? `<h2>No-longer-affected pages (${comparison.noLongerAffected.length})</h2>${list(comparison.noLongerAffected)}` : ""}
-${comparison.notScanned ? `<h2>Pages not scanned in the later run (${comparison.notScanned.length})</h2><ul>${comparison.notScanned.map((page) => `<li>${escapeHtml(page)}</li>`).join("")}</ul>` : ""}
-${comparison.unscannedFindings ? `<h2>Findings on unscanned pages (${comparison.unscannedFindings.length})</h2>${list(comparison.unscannedFindings)}` : ""}
-<h2>Performance median deltas</h2><pre>${escapeHtml(JSON.stringify(comparison.metricDelta, null, 2))}</pre>
+${sections}
 </main></body></html>`;
 }
