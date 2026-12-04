@@ -149,7 +149,7 @@ function siteSection(report) {
     <p><strong>Discovered:</strong> ${coverage.discovered || 0} · <strong>Audited:</strong> ${coverage.audited || 0} · <strong>Skipped:</strong> ${coverage.skipped || 0} · <strong>Failed:</strong> ${coverage.failed || 0}</p>
     <p><strong>Robots:</strong> ${escapeHtml(crawl.robots?.status || "unknown")} ${crawl.robots?.error ? `(${escapeHtml(crawl.robots.error)})` : ""} · <strong>Sitemap:</strong> ${escapeHtml(crawl.sitemap?.status || "unknown")}</p>
     <p class="caveat">Limits: ${coverage.maxPages || "?"} pages, depth ${coverage.maxDepth || 0}, ${coverage.maxConcurrency || "?"} concurrent. This is bounded coverage, not a complete-site claim.</p>
-    ${common ? `<details><summary>Most common issues</summary><ul>${common}</ul></details>` : ""}
+    ${common ? `<details><summary>Most common issues (top five of up to ten)</summary><ul>${common}</ul></details>` : ""}
     <details><summary>Page results (${pages.length})</summary><table><thead><tr><th>URL</th><th>State</th><th>Depth</th><th>Findings</th></tr></thead><tbody>${rows || "<tr><td colspan=\"4\">No pages were audited.</td></tr>"}</tbody></table></details>
   </section>`;
 }

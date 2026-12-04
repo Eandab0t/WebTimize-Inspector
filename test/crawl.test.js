@@ -3,7 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { createFixtureServer } from "../fixtures/site-server.js";
-import { crawlSite, normalizeCrawlUrl, parseSitemap } from "../src/crawl/crawl.js";
+import { crawlSite, mostCommonFindings, normalizeCrawlUrl, parseSitemap } from "../src/crawl/crawl.js";
 import { createStaticServer } from "../src/core/local-server.js";
 import { RULE_GENERATION } from "../src/core/meta.js";
 import { fetchRobots, parseRobots, robotsAllows } from "../src/crawl/robots.js";
@@ -216,6 +216,18 @@ test("a bounded crawl discovers same-origin pages, respects robots, records fail
   assert.ok(repeated.affectedPages.length > 1);
   assert.match(renderHtml(report), /Site crawl/);
   assert.match(renderHtml(report), /Affects \d+ page\(s\)/);
+  assert.deepEqual(report.summary.mostCommon, mostCommonFindings(report.findings),
+    "the report field must come from the tested aggregation helper");
+  const sixCommon = Array.from({ length: 6 }, (_, index) => ({
+    ruleId: `fixture-common-${index}`,
+    title: `Fixture common ${index}`,
+    severity: "low",
+    pageCount: 6 - index
+  }));
+  const labelledHtml = renderHtml({ ...report, summary: { ...report.summary, mostCommon: sixCommon } });
+  assert.match(labelledHtml, /Most common issues \(top five of up to ten\)/);
+  const topFive = labelledHtml.match(/<details><summary>Most common issues[\s\S]*?<\/details>/)?.[0] || "";
+  assert.equal((topFive.match(/<li>/g) || []).length, 5, "the HTML panel must show at most five entries");
   assert.equal(report.status, "partial");
 });
 
@@ -460,9 +472,53 @@ test("site mostCommon has one entry per rule and unions affected pages", async (
     assert.equal(common[0].pageCount, 2, "affected pages must be unioned, not summed");
     const ruleIds = report.summary.mostCommon.map((entry) => entry.ruleId);
     assert.equal(new Set(ruleIds).size, ruleIds.length, "mostCommon must contain unique rule ids");
+    assert.deepEqual(report.summary.mostCommon, mostCommonFindings(report.findings),
+      "summary.mostCommon must come from the tested aggregation helper");
   } finally {
     await server.close();
   }
+});
+
+test("site mostCommon caps at ten and orders by pages then severity", () => {
+  const pages = (rule, count) => Array.from({ length: count }, (_, index) => `https://example.test/${rule}/${index}`);
+  const finding = (ruleId, title, severity, count) => ({
+    ruleId,
+    title,
+    severity,
+    affectedPages: pages(ruleId, count)
+  });
+  // Twelve distinct rules: the last two must be cut by the cap. Input order is deliberately
+  // scrambled, and the three five-page rules are inserted worst-severity-last so a stable sort
+  // with no severity tie-break produces the wrong order.
+  const findings = [
+    finding("rule-3", "Rule three", "low", 10),
+    finding("rule-9", "Rule nine", "informational", 5),
+    finding("rule-1", "Rule one", "informational", 12),
+    finding("rule-11", "Rule eleven", "critical", 3),
+    finding("rule-5", "Rule five", "medium", 8),
+    finding("rule-10", "Rule ten first", "medium", 4),
+    finding("rule-2", "Rule two", "high", 11),
+    finding("rule-7", "Rule seven", "informational", 6),
+    finding("rule-12", "Rule twelve", "critical", 2),
+    finding("rule-4", "Rule four", "critical", 9),
+    finding("rule-8", "Rule eight", "critical", 5),
+    finding("rule-6", "Rule six", "medium", 7),
+    { ...finding("rule-10", "Rule ten later", "critical", 1), affectedPages: pages("rule-10-extra", 1) }
+  ];
+  const common = mostCommonFindings(findings);
+  assert.equal(common.length, 10, "the list must be capped at ten entries");
+  assert.equal(new Set(common.map((entry) => entry.ruleId)).size, 10, "the cap must not duplicate a rule");
+  assert.deepEqual(
+    common.map((entry) => entry.ruleId),
+    ["rule-1", "rule-2", "rule-3", "rule-4", "rule-5", "rule-6", "rule-7", "rule-8", "rule-10", "rule-9"],
+    "page count must outrank insertion order, then severity must break the five-page tie"
+  );
+  assert.ok(!common.some((entry) => entry.ruleId === "rule-11" || entry.ruleId === "rule-12"),
+    "the two lowest-page-count rules must be cut");
+  const duplicate = common.find((entry) => entry.ruleId === "rule-10");
+  assert.equal(duplicate.pageCount, 5, "duplicate rule pages must be unioned before the cap");
+  assert.equal(duplicate.title, "Rule ten first", "the first aggregate supplies the title");
+  assert.equal(duplicate.severity, "medium", "the first aggregate supplies the severity");
 });
 
 test("a browser-backed crawl audits multiple pages through the validating proxy", async () => {

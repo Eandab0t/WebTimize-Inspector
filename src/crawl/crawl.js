@@ -214,7 +214,7 @@ function pageCategoryEntries(pages, name, field) {
   })));
 }
 
-function mostCommonFindings(findings) {
+export function mostCommonFindings(findings) {
   const byRule = new Map();
   for (const finding of findings) {
     const entry = byRule.get(finding.ruleId);

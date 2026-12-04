@@ -144,7 +144,8 @@ scanner stopped early rather than observing a page defect. A single-page scan in
 own limits are unchanged. `summary.mostCommon` lists up to 10 entries, one per rule id, ordered by
 distinct page count then severity; title and severity come from the first aggregate in `findings`
 order. Page counts are unioned across element-level aggregates, so the same rule id never appears
-twice. There is still no website score.
+twice. HTML reports show the first five entries under `Most common issues (top five of up to ten)`;
+the JSON array keeps up to ten. There is still no website score.
 
 ## Severity and confidence
 
