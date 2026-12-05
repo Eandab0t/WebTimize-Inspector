@@ -5,6 +5,7 @@ import { crawlSite } from "./crawl/crawl.js";
 import { renderCli, renderHtml, renderComparisonHtml, compareReports } from "./report/report.js";
 import { createStaticServer } from "./core/local-server.js";
 import { verifyManifest } from "./report/compressor.js";
+import { VERSION } from "./core/meta.js";
 
 const HELP = `WebTimize Inspector — local-first website auditing
 
@@ -16,6 +17,7 @@ Usage:
   inspector compare <before.json> <after.json> [--html <path>] [--fail-on added]
   inspector verify <manifest.json> <base-url> [--json <path>] [--allow-private]
   inspector dashboard [--port 4173]
+  inspector --version
 
 Scan options:
   --categories <list>       performance,accessibility,seo,security,reliability,privacy
@@ -214,6 +216,11 @@ async function main(argv = process.argv.slice(2)) {
   const command = argv[0];
   if (!command || command === "help" || argv.includes("--help")) {
     console.log(HELP);
+    return 0;
+  }
+  // The issue template asks reporters to paste `inspector --version` output.
+  if (command === "version" || argv.includes("--version")) {
+    console.log(VERSION);
     return 0;
   }
   try {

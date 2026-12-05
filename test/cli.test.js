@@ -42,6 +42,13 @@ function runCapturingExit(args) {
   });
 }
 
+test("--version prints the package version without scanning", async () => {
+  const result = await run(["--version"]);
+  const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
+  assert.equal(result.stdout.trim(), pkg.version);
+  assert.match((await run(["--help"])).stdout, /inspector --version/);
+});
+
 test("a subcommand followed by --help prints usage instead of running", async () => {
   for (const command of ["dashboard", "scan"]) {
     const result = await runCapturingExit([command, "--help"]);
