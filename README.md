@@ -23,6 +23,16 @@ Requires **Node.js 22.19+** and a locally installed Google Chrome. `playwright-c
 launch the installed browser; it does not download a second browser. The scan does not require the
 dashboard to be running.
 
+## Install from a release
+
+The package is not published to the npm registry; each release attaches the packed tarball.
+Installation still needs Node.js 22.19+ and Google Chrome.
+
+```bash
+npm install -g ./webtim-inspector-1.0.0.tgz
+webtim-inspector --version
+```
+
 ## What it does
 
 | Category | Implemented observations |

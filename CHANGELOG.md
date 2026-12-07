@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — suite visual system
+## 1.0.0 — 2026-12-07
 
 ### Added
 
