@@ -71,3 +71,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$RELEASE_TAG" dist/*.tgz dist/SHA256SUMS --clobber
+
+      - name: Verify the release downloads and installs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG#v}"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir . --clobber
+          ls -l
+          sha256sum -c SHA256SUMS
+          mkdir prefix
+          npm install --ignore-scripts --no-audit --no-fund --prefix prefix "webtim-inspector-${tag}.tgz"
+          installed=$(node prefix/node_modules/webtim-inspector/bin/inspector.js --version)
+          test "$installed" = "$tag"
+          echo "installed version: $installed"
