@@ -56,7 +56,7 @@ jobs:
         shell: pwsh
 
       - name: Write package checksums
-        run: sha256sum dist/*.tgz > dist/SHA256SUMS
+        run: (cd dist && sha256sum *.tgz > SHA256SUMS)
 
       - name: Smoke-test packed CLI
         run: |
