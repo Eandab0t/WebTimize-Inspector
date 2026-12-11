@@ -57,6 +57,16 @@ test("dashboard is loopback-only, token-protected and returns a real local scan"
     assert.equal(body.report.status, "complete");
     assert.ok(body.report.findings.some((finding) => finding.ruleId === "security.no-https"));
 
+    // The previous-scans list is keyed by report id, so reopening a saved scan must resolve that
+    // id even though the job map is keyed by job id (issue #6).
+    const reopened = await fetch(`${base}/api/scans/${body.report.scanId}`, {
+      headers: { "x-inspector-token": dashboard.token }
+    });
+    assert.equal(reopened.status, 200);
+    const reopenedBody = await reopened.json();
+    assert.equal(reopenedBody.job.status, "done");
+    assert.equal(reopenedBody.report.scanId, body.report.scanId);
+
     const report = await fetch(`${base}/api/report/${body.report.scanId}`, {
       headers: { "x-inspector-token": dashboard.token }
     });
