@@ -437,6 +437,26 @@ test("site categories retain page-level checks and skips", async () => {
   assert.ok(summarySkips.every((entry) => typeof entry.page === "string"));
 });
 
+test("a site crawl keeps the start page's performance metrics and labels them", async () => {
+  const report = await crawlSite({
+    url: `${fixture.url}crawl/`,
+    allowPrivate: true,
+    categories: ["performance"],
+    maxPages: 2,
+    maxDepth: 1
+  });
+  // Without metrics here the dashboard renders its "performance was not measured" fallback even
+  // though performance ran (issue #7).
+  const metrics = report.categories.performance.metrics;
+  assert.ok(metrics, "the site performance category must carry metrics");
+  assert.equal(Number.isFinite(metrics.lcpMs.median), true);
+  assert.match(metrics.caveat, /start page only/);
+  const startPage = report.crawl.pages.find((page) => page.url === report.crawl.startUrl);
+  assert.ok(startPage, "the start page must be in the page list");
+  assert.equal(metrics.lcpMs.median, startPage.categories.performance.metrics.lcpMs.median,
+    "the site metrics must be the start page's own numbers, not an aggregate");
+});
+
 test("site mostCommon has one entry per rule and unions affected pages", async () => {
   const page = (body) => (request, response) => {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });

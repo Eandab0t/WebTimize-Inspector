@@ -448,13 +448,26 @@ export async function crawlSite(input = {}) {
   const audited = pages.filter((page) => ["completed", "redirected", "inconclusive", "truncated"].includes(page.state));
   const allFindings = aggregateFindings(audited);
   const selected = selectedCategoriesSet;
+  const startPage = pages.find((page) => page.url === startUrl);
+  // Page-level metrics are not summed into a site-wide number: that would invent a value nobody
+  // measured. The start page's metrics travel with the site category and the caveat says so.
+  const startMetrics = startPage?.categories?.performance?.metrics || null;
   const categories = Object.fromEntries(CATEGORY_NAMES.map((name) => [name, {
     status: selected.has(name) ? (audited.length ? "ok" : "skipped") : "not-selected",
     findings: allFindings.filter((finding) => finding.category === name),
     checks: selected.has(name) ? pageCategoryEntries(audited, name, "checks") : [],
     skipped: selected.has(name)
       ? pageCategoryEntries(audited, name, "skipped")
-      : [{ check: name, reason: "category was not selected" }]
+      : [{ check: name, reason: "category was not selected" }],
+    ...(name === "performance" && startMetrics
+      ? {
+        metrics: {
+          ...startMetrics,
+          caveat: `${startMetrics.caveat} Site-scan values come from the start page only; page metrics are not aggregated.`,
+          page: startPage.url
+        }
+      }
+      : {})
   }]));
   for (const name of CATEGORY_NAMES) {
     if (selected.has(name) && !audited.length) {
@@ -480,7 +493,6 @@ export async function crawlSite(input = {}) {
     maxConcurrency: options.maxConcurrency,
     maxDurationMs: options.maxDurationMs
   };
-  const startPage = pages.find((page) => page.url === startUrl);
   const finalOrigin = startPage?.finalUrl ? new URL(startPage.finalUrl).origin : origin;
   const partial = pages.some((page) => ["failed", "inconclusive", "truncated", "timed-out", "blocked", "cancelled"].includes(page.state));
   const cancelled = Boolean(input.signal?.aborted) || timedOut;
