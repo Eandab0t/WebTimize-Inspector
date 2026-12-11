@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
+import zlib from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { runScan } from "../core/scanner.js";
@@ -16,6 +17,14 @@ const HTML = (await fs.readFile(path.join(PUBLIC, "index.html"), "utf8")).replac
 const CSS = await fs.readFile(path.join(PUBLIC, "style.css"), "utf8");
 const APP = await fs.readFile(path.join(PUBLIC, "app.js"), "utf8");
 const LOGO = await fs.readFile(path.join(PUBLIC, "webtimize-logo.png"));
+// Three small text files make up the whole page. Compressing them once at startup keeps the
+// request path free of work and cuts the bytes a cold load has to transfer.
+const ASSETS = new Map([
+  ["/", { body: HTML, type: "text/html; charset=utf-8" }],
+  ["/style.css", { body: CSS, type: "text/css; charset=utf-8" }],
+  ["/app.js", { body: APP, type: "text/javascript; charset=utf-8" }]
+]);
+for (const asset of ASSETS.values()) asset.gzip = zlib.gzipSync(Buffer.from(asset.body, "utf8"), { level: 9 });
 const jobs = new Map();
 // Reports live in this process only. Exported so a test can seed one from another rule generation;
 // no HTTP route accepts a report from a caller.
@@ -29,6 +38,21 @@ function securityHeaders(response, contentType) {
   response.setHeader("referrer-policy", "no-referrer");
   response.setHeader("content-security-policy",
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+}
+
+// The dashboard assets are static per process, so they can answer with a gzip body when the
+// client offers it. Identity stays the default for anything that does not advertise gzip.
+function sendAsset(request, response, asset) {
+  securityHeaders(response, asset.type);
+  response.setHeader("vary", "accept-encoding");
+  if (/\bgzip\b/i.test(String(request.headers["accept-encoding"] || ""))) {
+    response.setHeader("content-encoding", "gzip");
+    response.writeHead(200);
+    response.end(asset.gzip);
+    return;
+  }
+  response.writeHead(200);
+  response.end(asset.body);
 }
 
 function sendJson(response, status, value) {
@@ -198,16 +222,9 @@ export async function startDashboard({ port = 4173 } = {}) {
         sendJson(response, 403, { error: "loopback host required" });
         return;
       }
-      if (request.method === "GET" && pathname === "/") {
-        sendText(response, 200, HTML, "text/html; charset=utf-8");
-        return;
-      }
-      if (request.method === "GET" && pathname === "/style.css") {
-        sendText(response, 200, CSS, "text/css; charset=utf-8");
-        return;
-      }
-      if (request.method === "GET" && pathname === "/app.js") {
-        sendText(response, 200, APP, "text/javascript; charset=utf-8");
+      const asset = request.method === "GET" ? ASSETS.get(pathname) : null;
+      if (asset) {
+        sendAsset(request, response, asset);
         return;
       }
       if (request.method === "GET" && pathname === "/webtimize-logo.png") {
