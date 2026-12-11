@@ -38,8 +38,8 @@
           <div class="field"><label for="runs">Synthetic runs</label><select id="runs" name="runs"><option>1</option><option>2</option><option>3</option></select></div>
           <div class="field"><label for="max-links">Internal links</label><input id="max-links" name="maxLinks" type="number" min="0" max="100" value="20"></div>
           <div class="field check-field"><label class="check"><input id="crawl" type="checkbox"> Site-wide crawl</label><span class="hint">Same origin, bounded pages.</span></div>
-          <div class="field"><label for="max-pages">Max pages</label><input id="max-pages" name="maxPages" type="number" min="1" max="100" value="25"></div>
-          <div class="field"><label for="max-depth">Max depth</label><input id="max-depth" name="maxDepth" type="number" min="0" max="10" value="2"></div>
+          <div class="field crawl-only" hidden><label for="max-pages">Max pages</label><input id="max-pages" name="maxPages" type="number" min="1" max="100" value="25"></div>
+          <div class="field crawl-only" hidden><label for="max-depth">Max depth</label><input id="max-depth" name="maxDepth" type="number" min="0" max="10" value="2"></div>
         </div>
         <fieldset><legend>Audit categories</legend>
           <label class="check"><input type="checkbox" name="category" value="performance" checked> Performance</label>
