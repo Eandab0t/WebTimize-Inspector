@@ -10,6 +10,18 @@ const el = (tag, className, text) => {
 };
 const severityLabels = { critical: "Critical", high: "High", medium: "Medium", low: "Low", informational: "Information" };
 
+// Crawl limits only apply to a site crawl, so they stay out of the form until the toggle is on.
+const crawlToggle = $("#crawl");
+const crawlFields = [...document.querySelectorAll(".crawl-only")];
+function syncCrawlFields() {
+  for (const field of crawlFields) {
+    field.hidden = !crawlToggle.checked;
+    for (const input of field.querySelectorAll("input")) input.disabled = !crawlToggle.checked;
+  }
+}
+crawlToggle.addEventListener("change", syncCrawlFields);
+syncCrawlFields();
+
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
