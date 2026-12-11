@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WebTimize — lighter output, unchanged behaviour</title>
-  <meta name="description" content="WebTimize is two local-first tools with one rule: change how a page is presented, then prove it still works. Compressor optimises a static build before deploy. Live adjusts one site's presentation while you browse.">
+  <title>WebTimize Inspector — audit a page in your own Chrome</title>
+  <meta name="description" content="WebTimize Inspector opens one URL, a local folder, or a small site in your own Chrome and writes a report that names each problem, how it was found, and how to check the fix. No account, no telemetry, no score.">
   <link rel="icon" href="assets/webtimize-logo-256.png" type="image/png">
   <link rel="stylesheet" href="styles/site.css">
 </head>
@@ -14,417 +14,154 @@
   <header class="masthead">
     <div class="masthead-inner">
       <a class="imprint" href="#top">
-        <img src="assets/webtimize-logo.webp" alt="" width="30" height="30">
+        <img src="assets/webtimize-logo.webp" alt="" width="34" height="34">
         <span class="imprint-text">
-          <span class="imprint-name">WebTimize</span>
-          <span class="imprint-sub">Local-first tooling</span>
+          <span class="imprint-name">WebTimize Inspector</span>
+          <span class="imprint-sub">Local audit tool</span>
         </span>
       </a>
-
       <nav class="masthead-nav" aria-label="Sections">
-        <a href="#premise"><span aria-hidden="true">01</span> Premise</a>
-        <a href="#compressor"><span aria-hidden="true">03</span> Compressor</a>
-        <a href="#live"><span aria-hidden="true">04</span> Live</a>
-        <a href="#evidence"><span aria-hidden="true">06</span> Evidence</a>
+        <a href="#checks">Checks</a>
+        <a href="#report">Report</a>
+        <a href="#start">Start</a>
+        <a href="#limits">Limits</a>
       </nav>
-
-      <p class="issue">Issue 01 <span aria-hidden="true">·</span> 2026 <span aria-hidden="true">·</span> No account</p>
     </div>
   </header>
 
   <main id="main">
-    <!-- ==================== opening statement ==================== -->
-    <section class="opening" id="top">
-      <div class="opening-grid">
-        <div class="opening-copy">
-          <p class="kicker">Two instruments, one working rule</p>
-          <h1>The web is heavy.<br>The fix should not be a guess.</h1>
-          <p class="deck">WebTimize changes how a page is presented and then proves the page still works. <strong>Compressor</strong> does it to a build on disk, before you deploy. <strong>Live</strong> does it to a site you do not control, while you read it.</p>
-        </div>
-
-        <div class="opening-plate">
-          <p class="plate-label">Fig. 1 — Brand specimen</p>
-          <svg class="specimen" viewBox="0 0 380 300" role="img" aria-labelledby="specimen-title specimen-desc">
-            <title id="specimen-title">The WebTimize mark, decomposed into its construction geometry</title>
-            <desc id="specimen-desc">Two slate columns stand on a deep brown base plate holding two cream pivot points. Dimension ticks and dashed construction lines show the parts.</desc>
-
-            <!-- construction grid -->
-            <g class="dash" aria-hidden="true">
-              <path d="M24 40V272M356 40V272"/>
-              <path d="M24 40H356M356 272H24"/>
-              <path d="M24 256H356"/>
-            </g>
-
-            <!-- dimension line above the columns -->
-            <g class="dim" aria-hidden="true">
-              <path d="M64 44H296"/>
-              <path d="M64 38V50M296 38V50"/>
-              <path d="M180 44V58"/>
-            </g>
-
-            <!-- column one -->
-            <rect class="slate" x="64" y="72" width="88" height="164"/>
-            <rect class="slate-edge" x="152" y="72" width="14" height="164"/>
-            <!-- column two -->
-            <rect class="slate" x="208" y="72" width="88" height="164"/>
-            <rect class="slate-edge" x="296" y="72" width="14" height="164"/>
-
-            <!-- base plate -->
-            <rect class="brown" x="40" y="240" width="256" height="42"/>
-            <rect class="brown-edge" x="296" y="240" width="14" height="42"/>
-            <circle class="pivot" cx="88" cy="261" r="9"/>
-            <circle class="pivot" cx="248" cy="261" r="9"/>
-
-            <!-- leaders -->
-            <g class="leader" aria-hidden="true">
-              <path d="M193 72H340"/>
-              <circle cx="193" cy="72" r="3"/>
-              <path d="M310 261H352"/>
-              <circle cx="248" cy="261" r="3"/>
-            </g>
-
-            <g class="plate-note" aria-hidden="true">
-              <text x="344" y="69">A</text>
-              <text x="356" y="258">B</text>
-            </g>
-          </svg>
-          <dl class="plate-legend">
-            <div><dt>A</dt><dd>Two columns — build time, browse time</dd></div>
-            <div><dt>B</dt><dd>One base — shared rules, separate runtimes</dd></div>
-            <div><dt>·</dt><dd>Pivot points — every change is reversible</dd></div>
-          </dl>
-        </div>
+    <section class="hero" id="top">
+      <p class="kicker">Part of the WebTimize suite · MIT licence</p>
+      <h1>Find what is wrong with a page before you guess.</h1>
+      <p class="deck">
+        Inspector opens one URL, a local folder, or a small site in <strong>your own Chrome</strong>,
+        then writes a report that names each problem, says how it was found, and gives you a step to
+        check the fix. No account. No telemetry. No overall score.
+      </p>
+      <div class="hero-actions">
+        <a class="button primary" href="#start">Start it locally</a>
+        <a class="button ghost" href="#checks">See what one scan checks</a>
       </div>
+      <p class="hero-note">Node 22.19+ and Google Chrome. Runs on loopback only.</p>
+    </section>
 
-      <div class="register" aria-label="Figures at a glance">
-        <div class="register-item">
-          <span class="register-value">0.2<span class="unit">%</span></span>
-          <span class="register-label">raw output saved by minifying an already-tidy 31-file corpus</span>
+    <section class="entry" id="checks">
+      <div class="rail"><p class="numeral" aria-hidden="true">01</p><h2>What a scan shows</h2></div>
+      <div class="body">
+        <p class="lead">Six categories, one run. Each finding carries evidence, a severity, a confidence, why it matters, how to fix it, and how to verify the fix.</p>
+        <div class="cards">
+          <article class="card">
+            <h3>Performance</h3>
+            <p>LCP, FCP, CLS, TTFB, load timing, long tasks, request count, transferred bytes, image/script/style/font makeup, render-blocking files and third-party origins.</p>
+            <p class="card-note">Lab numbers from one local Chrome run. Not field Core Web Vitals.</p>
+          </article>
+          <article class="card">
+            <h3>Accessibility</h3>
+            <p>axe-core 4.14 screens against WCAG 2.0, 2.1 and 2.2 A and AA rules, with the affected selectors, the rule reference and a manual-review prompt.</p>
+            <p class="card-note">A screen, not a conformance certificate.</p>
+          </article>
+          <article class="card">
+            <h3>SEO</h3>
+            <p>Title, meta description, canonical, robots meta, robots.txt, sitemap discovery, headings, structured data, Open Graph, internal link checks and redirects.</p>
+            <p class="card-note">Observations, not a promise that a page is indexed or ranks.</p>
+          </article>
+          <article class="card">
+            <h3>Security</h3>
+            <p>HTTPS, the TLS peer certificate when it is available, HSTS, CSP, <code>nosniff</code>, Referrer-Policy, Permissions-Policy, cookie attributes, mixed content and redirect direction.</p>
+            <p class="card-note">Configuration observations, not a penetration test.</p>
+          </article>
+          <article class="card">
+            <h3>Reliability</h3>
+            <p>Navigation errors, JavaScript exceptions, failed requests, HTTP errors, broken images, wrong MIME types, horizontal overflow and redirect chains.</p>
+            <p class="card-note">What the page actually did while it loaded.</p>
+          </article>
+          <article class="card">
+            <h3>Privacy</h3>
+            <p>Third-party origins, external scripts and fonts, third-party cookies and conservative tracking indicators, each with the origin that caused it.</p>
+            <p class="card-note">Indicators for review, not legal advice.</p>
+          </article>
         </div>
-        <div class="register-item">
-          <span class="register-value">32.4<span class="unit">%</span></span>
-          <span class="register-label">raw output saved by the same pass on a stock Sphinx build</span>
-        </div>
-        <div class="register-item">
-          <span class="register-value">40<span class="unit">/56</span></span>
-          <span class="register-label">DOM-removal trials that broke at least one functional check</span>
-        </div>
-        <div class="register-item">
-          <span class="register-value">30<span class="unit">/30</span></span>
-          <span class="register-label">browser checks passed by the one shipped Live profile</span>
-        </div>
+        <p class="aside-line">
+          A site crawl runs the same six categories page by page. It stays on one origin, reads
+          robots.txt and the sitemap, and stops at 25 pages and depth 2 unless you raise the limits
+          (100 pages and depth 10 at most). Pages it could not reach are listed as skipped, never as
+          passing.
+        </p>
       </div>
     </section>
 
-    <!-- ==================== 01 premise ==================== -->
-    <article class="entry" id="premise">
-      <div class="rail">
-        <p class="numeral" aria-hidden="true">01</p>
-        <h2 class="running">Premise</h2>
-      </div>
-
+    <section class="entry" id="report">
+      <div class="rail"><p class="numeral" aria-hidden="true">02</p><h2>The report</h2></div>
       <div class="body">
-        <p class="lead">Every optimiser makes a bet.</p>
-        <p>A minifier bets that whitespace carries no meaning. A converter bets that an image's bytes are worth less than its fidelity. A bundler bets that it has seen the whole module graph. Most of those bets pay off, which is why nobody reads the exceptions until a product photo is blank.</p>
-        <p>WebTimize is built around the exceptions. Three refusals define both products:</p>
-
-        <ol class="refusals">
-          <li>
-            <div class="refusal">
-              <h3>We do not rewrite a reference we cannot prove.</h3>
-              <p>A name is hashed only when every place that names it can be found and rewritten. A path assembled at runtime is reported and left alone.</p>
-            </div>
-          </li>
-          <li>
-            <div class="refusal">
-              <h3>We do not change behaviour to change appearance.</h3>
-              <p>Live injects a stylesheet. It does not delete nodes, remove scripts, or block requests. Hiding a thing and deleting a thing are different operations with different failure modes.</p>
-            </div>
-          </li>
-          <li>
-            <div class="refusal">
-              <h3>We do not report a saving we did not measure.</h3>
-              <p>Compressed sidecars are decompressed and byte-compared before promotion. Transformation counts name exactly what changed, and what was skipped.</p>
-            </div>
-          </li>
-        </ol>
-      </div>
-
-      <aside class="margin">
-        <p class="margin-note">Hiding an element does not save a byte. The image still downloads. Live reports reclaimed space, never bandwidth.</p>
-      </aside>
-    </article>
-
-    <!-- ==================== 02 two instruments ==================== -->
-    <article class="entry" id="instruments">
-      <div class="rail">
-        <p class="numeral" aria-hidden="true">02</p>
-        <h2 class="running">Two instruments</h2>
-      </div>
-
-      <div class="body">
-        <p class="lead">Same principle. Different blast radius.</p>
-        <p>Compressor runs where you can rebuild and redeploy. Live runs on someone else's site, so its permissions are deliberately narrower. They share a logo, a set of rules and a habit of measuring — not a runtime.</p>
-
-        <table class="ledger">
-          <caption class="sr-only">How the two products differ</caption>
-          <thead>
-            <tr><th scope="col"><span class="sr-only">Aspect</span></th><th scope="col">Compressor</th><th scope="col">Live</th></tr>
-          </thead>
-          <tbody>
-            <tr><th scope="row">Runs</th><td data-label="Compressor">After the build, before deploy</td><td data-label="Live">While you browse</td></tr>
-            <tr><th scope="row">Acts on</th><td data-label="Compressor">Files in a directory</td><td data-label="Live">One injected stylesheet</td></tr>
-            <tr><th scope="row">Undo</th><td data-label="Compressor">Re-run the build; a failed validation leaves the old output untouched</td><td data-label="Live">Switch the profile off; the style element is removed</td></tr>
-            <tr><th scope="row">A failure costs</th><td data-label="Compressor">A deployment — caught before it ships</td><td data-label="Live">One page view — fixed by a reload</td></tr>
-            <tr><th scope="row">For</th><td data-label="Compressor">People who publish static sites</td><td data-label="Live">People who use other people's sites</td></tr>
-          </tbody>
-        </table>
-
-        <p class="aside-line">Separate repositories. Separate runtimes. No proxy, no shared code, no daemon between them.</p>
-      </div>
-    </article>
-
-    <!-- ==================== 03 compressor ==================== -->
-    <article class="entry" id="compressor">
-      <div class="rail">
-        <p class="numeral" aria-hidden="true">03</p>
-        <h2 class="running">Compressor</h2>
-        <p class="rail-meta">Build time<br>Python 3.10+</p>
-      </div>
-
-      <div class="body">
-        <p class="lead">A pass that refuses to guess.</p>
-        <p>Point it at a built directory — Vite output, a MkDocs build, hand-written HTML. It minifies, optionally converts images to WebP, inlines very small assets, defers scripts only where nothing else can break, hashes names, writes gzip and Brotli sidecars, and swaps the output in only after validation.</p>
-
-        <h3 class="sub">What the same pass buys, and why one number is meaningless</h3>
-        <figure class="chart">
-          <figcaption>Raw bytes saved against the original build. Minification only, so the comparison is honest.</figcaption>
-          <div class="bars">
-            <div class="bar-row">
-              <span class="bar-label">Lab corpus · minify</span>
-              <span class="bar-track"><span class="bar-fill" style="--w: 0.2"></span></span>
-              <span class="bar-value">0.2%</span>
-            </div>
-            <div class="bar-row">
-              <span class="bar-label">Lab corpus · minify + WebP</span>
-              <span class="bar-track"><span class="bar-fill" style="--w: 5.0"></span></span>
-              <span class="bar-value">5.0%</span>
-            </div>
-            <div class="bar-row">
-              <span class="bar-label">MkDocs 1.6.1 · stock theme</span>
-              <span class="bar-track"><span class="bar-fill" style="--w: 5.2"></span></span>
-              <span class="bar-value">5.2%</span>
-            </div>
-            <div class="bar-row">
-              <span class="bar-label">Sphinx 9.1.1 · Alabaster</span>
-              <span class="bar-track"><span class="bar-fill" style="--w: 32.4"></span></span>
-              <span class="bar-value">32.4%</span>
-            </div>
-          </div>
+        <figure class="shot">
+          <a class="shot-frame" href="assets/inspector-dashboard.png">
+            <img src="assets/inspector-dashboard.png" alt="The WebTimize Inspector dashboard after a scan: a summary of 14 findings by severity, a category list, a performance table with LCP, FCP, CLS, TTFB, long tasks and requests, and the first findings with severity chips, evidence and remediation." width="1440" height="1180" loading="lazy">
+          </a>
+          <figcaption>
+            A real run of the dashboard against the bundled test fixture, at 1440 px. The address is
+            loopback, so the transport findings are what a local HTTP test site is expected to show.
+            Numbers in the picture belong to that fixture, not to your site. Click for the full size.
+          </figcaption>
         </figure>
-        <p class="note">MkDocs ships its theme already minified, so the same transform finds almost nothing. Sphinx ships its theme unminified and gains 32.4%. A tool that quotes one headline percentage is describing its corpus, not your site.</p>
-
-        <div class="duo">
-          <div class="duo-block">
-            <h3 class="sub">One command</h3>
-            <pre class="code"><code>webtim site/ -o dist \
-  --webp --hash --defer-scripts \
-  --report build.json</code></pre>
-            <p class="note">49 tests cover the pipeline; the JSON report records every file, every transformation and every refusal.</p>
-          </div>
-
-          <div class="duo-block">
-            <h3 class="sub">What validation catches</h3>
-            <ul class="marks">
-              <li>A renamed asset that a page still refers to by its old path.</li>
-              <li>A path assembled at runtime, which hashing must not touch.</li>
-              <li>A sidecar that does not decompress back to the original bytes.</li>
-              <li>An output file reference that no longer resolves on disk.</li>
-            </ul>
-          </div>
-        </div>
-
-        <aside class="found">
-          <p class="found-label">Found in the lab</p>
-          <p>A page built <code>assets/img/${name}.jpg</code> at runtime. Hashing renamed the file and the image returned 404. The rule now: if a path is assembled at runtime, that directory and extension are left alone and the skip is reported. Proof, then fix — not a guess.</p>
-        </aside>
+        <p>
+          The dashboard lists every finding in severity order, filters by severity and category, and
+          exports JSON or a standalone HTML report. The JSON is the one Inspector writes to disk, so a
+          CI job can read the same fields the page shows. Two scans can be compared: new findings,
+          findings that are gone, findings that persist, and pages that were not scanned in the later run.
+        </p>
+        <p class="aside-line">
+          Reports stay in the dashboard process for the session. Nothing is uploaded, and nothing is
+          written to a database.
+        </p>
       </div>
+    </section>
 
-      <aside class="margin">
-        <p class="margin-note">Numbers on this page come from <code>Lab/</code> in the project workspace, on one machine. They are lab results, not benchmarks of your site.</p>
-      </aside>
-    </article>
-
-    <!-- ==================== 04 live ==================== -->
-    <article class="entry" id="live">
-      <div class="rail">
-        <p class="numeral" aria-hidden="true">04</p>
-        <h2 class="running">Live</h2>
-        <p class="rail-meta">Browse time<br>Chrome MV3</p>
-      </div>
-
+    <section class="entry" id="start">
+      <div class="rail"><p class="numeral" aria-hidden="true">03</p><h2>How to start</h2></div>
       <div class="body">
-        <p class="lead">A presentation layer with a short leash.</p>
-        <p>One tested profile adds one stylesheet to one site. It hides a verified slot, uses width the page already had, and leaves navigation, forms, players and embeds alone. Every rule is a switch, and switching it off restores the page.</p>
-
-        <div class="live-grid">
-          <figure class="shot">
-            <img src="assets/live-popup.png" alt="The WebTimize Live popup: a master switch for the device, and per-site switches for page cleanup, layout recovery and network rules, with the Cool Math Games profile listed as active." width="380" height="720" loading="lazy">
-            <figcaption>The popup, driven by the extension itself in Chrome 157: profile name, version, and switches that restore the page when turned off.</figcaption>
-          </figure>
-
-          <div class="live-notes">
-            <h3 class="sub">Measured on one page, in a real browser</h3>
-            <dl class="spec">
-              <div><dt>Stylesheet</dt><dd>395 characters, one style element</dd></div>
-              <div><dt>Elements hidden</dt><dd>25 of 25 matched, after the page finished inserting ad slots</dd></div>
-              <div><dt>Layout recovery</dt><dd>max-width 1600 px → 1188 px, the site's own value</dd></div>
-              <div><dt>Switch off</dt><dd>0 hidden, style element removed, attribute gone</dd></div>
-              <div><dt>596 px viewport</dt><dd>0 px horizontal overflow</dd></div>
-            </dl>
-
-            <h3 class="sub">Rules of engagement</h3>
-            <ul class="marks">
-              <li>Hide an element that was tested and documented for that page.</li>
-              <li>Adjust width, margin, spacing and typography.</li>
-              <li>Apply only on the domains and page types the profile names.</li>
-            </ul>
-            <ul class="marks cross">
-              <li>Remove DOM nodes, scripts or form controls.</li>
-              <li>Count hidden pixels as bandwidth saved.</li>
-              <li>Fetch profile code from a server.</li>
-            </ul>
-          </div>
-        </div>
-
-        <aside class="positioning">
-          <p class="positioning-label">On not being an ad blocker</p>
-          <p>Live keeps no blocklists, counts no blocked requests and promises no ad-free web. Its unit of work is a page's presentation; its test is whether the page still works. Where a filter list already solves a problem, that is a reason not to build a worse copy of it.</p>
-        </aside>
+        <p class="lead">From a checkout, in two commands.</p>
+        <pre class="code"><code>npm install
+node bin/inspector.js dashboard</code></pre>
+        <p>
+          The dashboard prints a <code>http://127.0.0.1:…</code> address. Open it, paste a URL or
+          pick a local folder, and run the audit. The server binds to loopback only and stops when
+          you close it.
+        </p>
+        <p>A one-off scan without the dashboard works too:</p>
+        <pre class="code"><code>node bin/inspector.js scan https://example.com --json report.json --html report.html
+node bin/inspector.js crawl https://example.com --json site.json --max-pages 10</code></pre>
+        <p class="hint">
+          Needs Node 22.19+ and a locally installed Google Chrome. <code>playwright-core</code> starts
+          that Chrome; it does not download a second browser.
+        </p>
       </div>
+    </section>
 
-      <aside class="margin">
-        <p class="margin-note">One profile ships today: Cool Math Games, CSS only. The second waits on an experiment, not on enthusiasm.</p>
-      </aside>
-    </article>
-
-    <!-- ==================== 05 principles ==================== -->
-    <article class="entry" id="principles">
-      <div class="rail">
-        <p class="numeral" aria-hidden="true">05</p>
-        <h2 class="running">Principles</h2>
-      </div>
-
+    <section class="entry" id="limits">
+      <div class="rail"><p class="numeral" aria-hidden="true">04</p><h2>What it refuses to claim</h2></div>
       <div class="body">
-        <p class="lead">Four rules that decide what gets built.</p>
-        <ol class="principles">
-          <li>
-            <h3>Reversible by default</h3>
-            <p>A change you cannot undo is a liability. Compressor keeps the previous output when validation fails. Live removes its own style element when switched off. Neither asks you to trust a rollback you cannot see.</p>
-          </li>
-          <li>
-            <h3>Local by construction</h3>
-            <p>No account, no telemetry, no remote configuration. The extension ships its profiles; the CLI reads and writes one directory. There is no service that can be unavailable, sold or subpoenaed.</p>
-          </li>
-          <li>
-            <h3>Transparent, including refusals</h3>
-            <p>A report that lists only wins is marketing. Both tools name what they skipped and why: the runtime-built path, the absolute URL, the script that could not be deferred safely.</p>
-          </li>
-          <li>
-            <h3>Compatible, or not shipped</h3>
-            <p>A profile is released after it has been exercised in a real browser: navigation, forms, focus, scrolling, embedded content. A screenshot that looks tidier is not evidence.</p>
-          </li>
-        </ol>
+        <p class="lead">A screening tool is only useful if it says where it stops.</p>
+        <ul class="marks">
+          <li>Performance numbers are synthetic lab observations from one local Chrome run. They are not field Core Web Vitals and do not represent the 75th percentile of real users.</li>
+          <li>Automated axe checks cannot establish WCAG 2.2 conformance. Keyboard, screen-reader and manual interaction checks remain your job.</li>
+          <li>A missing security header is a configuration observation. It is not proof of a vulnerability, and Inspector does not perform penetration testing.</li>
+          <li>SEO observations do not prove that a URL is indexed or that it will rank.</li>
+          <li>Only the installed Chrome and the viewports you choose are exercised. Firefox, Safari and physical devices are unverified.</li>
+          <li>There is no overall quality score. A single number would hide which check failed and why.</li>
+        </ul>
+        <p class="aside-line">
+          The same rules apply inside the tool: every finding keeps its evidence, its detection method
+          and a verification step, so you can disagree with it.
+        </p>
       </div>
-
-      <aside class="margin">
-        <p class="margin-note">Where a rule cannot be established safely, the element is preserved. Preserving is the default, not the fallback.</p>
-      </aside>
-    </article>
-
-    <!-- ==================== 06 evidence ==================== -->
-    <article class="entry" id="evidence">
-      <div class="rail">
-        <p class="numeral" aria-hidden="true">06</p>
-        <h2 class="running">Evidence</h2>
-      </div>
-
-      <div class="body">
-        <p class="lead">What is measured, and where the raw data lives.</p>
-        <p>Every figure on this page is produced by a script in the lab directory and stored as JSON next to it. None of it is a customer result, a testimonial or a projection.</p>
-
-        <div class="table-wrap">
-          <table class="ledger-table">
-            <caption>Claim, method, result. Raw files are named in the research directory.</caption>
-            <thead>
-              <tr><th scope="col">Claim</th><th scope="col">Method</th><th scope="col">Result</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Compressor output still works</th><td data-label="Method">Six build modes served in Chromium: images, CSS, fonts, modules, form validation, runtime-built URLs</td><td data-label="Result">30 of 30 page checks pass</td></tr>
-              <tr><th scope="row">It survives real generator output</th><td data-label="Method">MkDocs 1.6.1 and Sphinx 9.1.1, six modes each, every reference resolved</td><td data-label="Result">0 invalid outputs, 642 references checked</td></tr>
-              <tr><th scope="row">Hashing does not silently break URLs</th><td data-label="Method">A runtime-built image path, before and after the guard</td><td data-label="Result">404 before, loads after</td></tr>
-              <tr><th scope="row">Removal is riskier than hiding</th><td data-label="Method">112 isolated trials across 12 fixtures, each with functional checks</td><td data-label="Result">40 of 56 removals failed a check</td></tr>
-              <tr><th scope="row">A hide rule can enlarge a page</th><td data-label="Method">Hiding one rail in three layouts, measuring page height</td><td data-label="Result">+384 px, +1,105 px, +1,123 px</td></tr>
-              <tr><th scope="row">Live restores what it changed</th><td data-label="Method">Real Chrome, extension loaded, switches driven through the popup</td><td data-label="Result">30 of 30 checks pass</td></tr>
-              <tr><th scope="row">Public sites still load</th><td data-label="Method">8 sites × 6 viewports, read-only, extension off</td><td data-label="Result">No page broke on load</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note">The logo on this page is the supplied file, byte for byte; its SHA-256 is recorded in the marketing README.</p>
-      </div>
-    </article>
-
-    <!-- ==================== 07 status ==================== -->
-    <article class="entry" id="status">
-      <div class="rail">
-        <p class="numeral" aria-hidden="true">07</p>
-        <h2 class="running">Status</h2>
-      </div>
-
-      <div class="body">
-        <p class="lead">What exists, what is measured, what does not exist yet.</p>
-        <p>A prototype should be able to say this without embarrassment. The three columns below are the honest state of the project.</p>
-
-        <div class="status-grid">
-          <section class="status-col">
-            <h3>Working today</h3>
-            <ul>
-              <li>Compressor pipeline: minify, WebP, inline, defer, hash, gzip and Brotli sidecars.</li>
-              <li>Staged builds with validation before promotion.</li>
-              <li>JSON report with per-file sizes, transformation and skip counts.</li>
-              <li>Live: one site profile, per-site switches, restore on disable.</li>
-              <li>63 automated tests across both repositories.</li>
-            </ul>
-          </section>
-          <section class="status-col">
-            <h3>Measured, not shipped</h3>
-            <ul>
-              <li>Viewport-aware rules: hiding a rail can reclaim space or add it.</li>
-              <li>A CI gate over the JSON report, with stable exit codes.</li>
-              <li>A measured comparison against uBlock Origin Lite: it reclaims ad space (1,301 px on BBC News, 21%) that we do not claim.</li>
-              <li>Coverage beyond stock MkDocs and Sphinx themes.</li>
-            </ul>
-          </section>
-          <section class="status-col">
-            <h3>Not done</h3>
-            <ul>
-              <li>Any user research. No interviews, no willingness-to-pay data.</li>
-              <li>A second browser engine: Firefox and Safari are untested.</li>
-              <li>A second site profile.</li>
-              <li>Load-time or Core Web Vitals measurement.</li>
-            </ul>
-          </section>
-        </div>
-      </div>
-    </article>
+    </section>
   </main>
 
   <footer class="colophon">
     <div class="colophon-inner">
       <img src="assets/webtimize-logo.webp" alt="" width="26" height="26">
-      <p class="colophon-line"><strong>WebTimize</strong> — local-first website tooling. Prototype site; every figure is a lab result.</p>
-      <p class="colophon-line mono">No account · no telemetry · no proxy</p>
-      <p class="colophon-line mono">2026</p>
+      <p class="colophon-line"><strong>WebTimize Inspector</strong> — local-first website auditing. MIT licence.</p>
+      <p class="colophon-line mono">No account · no telemetry · loopback only</p>
     </div>
   </footer>
 </body>
