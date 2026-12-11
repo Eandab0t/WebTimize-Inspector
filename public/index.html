@@ -81,8 +81,14 @@
 
     <section class="panel" id="history-section">
       <div class="panel-title"><span class="index">03</span><div><h2>Previous scans</h2><p>Reports stay in this local process for the current session; use the JSON or HTML link to keep one.</p></div></div>
-      <div id="history" class="history"><p class="muted">No scans yet.</p></div>
-      <div class="compare-row"><select id="before" aria-label="Earlier scan"></select><span aria-hidden="true">→</span><select id="after" aria-label="Later scan"></select><button id="compare" class="primary" type="button">Compare</button></div>
+      <div id="history" class="history"><p class="muted">No scans yet. The first finished scan appears here, with its status, finding count and time.</p></div>
+      <p id="compare-empty" class="compare-empty muted">Compare becomes available when this session holds two scans.</p>
+      <div class="compare-row" id="compare-row" hidden>
+        <div class="compare-field"><label for="before">Earlier scan</label><select id="before"></select></div>
+        <span class="compare-arrow" aria-hidden="true">→</span>
+        <div class="compare-field"><label for="after">Later scan</label><select id="after"></select></div>
+        <button id="compare" class="primary" type="button">Compare</button>
+      </div>
       <div id="comparison"></div>
     </section>
 
