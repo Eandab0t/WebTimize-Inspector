@@ -44,3 +44,19 @@ jobs:
           trap 'rm -rf "$smoke_dir"' EXIT
           npm install --ignore-scripts --prefix "$smoke_dir" "$archive"
           "$smoke_dir/node_modules/.bin/webtim-inspector" --help
+
+  dashboard-ui:
+    name: Dashboard UI (headless Chrome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      # The runner image carries Google Chrome, which findChrome() already knows how to locate.
+      - name: Dashboard UI test
+        run: node --test --test-concurrency=1 test/dashboard-ui.test.js
