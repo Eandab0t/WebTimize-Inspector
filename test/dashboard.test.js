@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { test } from "node:test";
 import { startDashboard, reports } from "../src/ui/dashboard.js";
 
@@ -17,6 +18,19 @@ async function waitForScan(origin, token, id) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`scan ${id} did not reach a terminal state`);
+}
+
+// Raw request, so the body is exactly what the server wrote instead of a decoded fetch response.
+function rawGet(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(url, { headers }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+    });
+    request.on("error", reject);
+    request.end();
+  });
 }
 
 test("dashboard is loopback-only, token-protected and returns a real local scan", async () => {
@@ -35,6 +49,18 @@ test("dashboard is loopback-only, token-protected and returns a real local scan"
     const html = await page.text();
     assert.match(html, /WebTimize Inspector/);
     assert.match(html, /data-token=/);
+
+    // Assets answer gzip when the client offers it and identity otherwise, with the same bytes
+    // under the encoding (issue #11).
+    for (const assetPath of ["", "/style.css", "/app.js"]) {
+      const identity = await rawGet(`${base}${assetPath}`, {});
+      const compressed = await rawGet(`${base}${assetPath}`, { "accept-encoding": "gzip" });
+      assert.equal(identity.headers["content-encoding"], undefined);
+      assert.equal(compressed.headers["content-encoding"], "gzip");
+      assert.equal(compressed.headers.vary, "accept-encoding");
+      assert.ok(compressed.body.length < identity.body.length, `${assetPath} must be smaller gzipped`);
+      assert.equal(zlib.gunzipSync(compressed.body).toString("utf8"), identity.body.toString("utf8"));
+    }
 
     const noToken = await fetch(`${base}/api/health`);
     assert.equal(noToken.status, 403);
