@@ -191,6 +191,10 @@ function renderHistory() {
     }
     if (previous) select.value = previous;
   }
+  // Comparing needs two reports, so an empty pair of select boxes is an empty state, not a form.
+  const comparable = state.history.length >= 2;
+  $("#compare-row").hidden = !comparable;
+  $("#compare-empty").hidden = comparable;
 }
 
 function renderSite(report) {
@@ -236,7 +240,8 @@ function showReport(report) {
   const resultState = $("#result-status");
   resultState.textContent = report.status || "complete";
   resultState.className = `badge ${report.status || "complete"}`;
-  setText("#result-meta", `${report.status} · ${report.findings?.length || 0} findings · ${new Date(report.startedAt).toLocaleString()} · ${report.environment?.browser?.version || "browser unavailable"}`);
+  // The badge already states the status; the meta line names what was measured and when.
+  setText("#result-meta", `${report.findings?.length || 0} findings · ${new Date(report.startedAt).toLocaleString()} · ${report.environment?.browser?.version || "browser unavailable"}`);
   $("#json-link").href = `/api/report/${encodeURIComponent(report.scanId)}`;
   $("#html-link").href = `/api/report/${encodeURIComponent(report.scanId)}.html`;
   renderSummary(report);
