@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebTimize Inspector — audit a page in your own Chrome</title>
+  <meta name="description" content="WebTimize Inspector opens one URL, a local folder, or a small site in your own Chrome and writes a report that names each problem, how it was found, and how to check the fix. No account, no telemetry, no score.">
+  <link rel="icon" href="assets/webtimize-logo-256.png" type="image/png">
+  <link rel="stylesheet" href="styles/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="imprint" href="#top">
+        <img src="assets/webtimize-logo.webp" alt="" width="34" height="34">
+        <span class="imprint-text">
+          <span class="imprint-name">WebTimize Inspector</span>
+          <span class="imprint-sub">Local audit tool</span>
+        </span>
+      </a>
+      <nav class="masthead-nav" aria-label="Sections">
+        <a href="#checks">Checks</a>
+        <a href="#report">Report</a>
+        <a href="#start">Start</a>
+        <a href="#limits">Limits</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <p class="kicker">Part of the WebTimize suite · MIT licence</p>
+      <h1>Find what is wrong with a page before you guess.</h1>
+      <p class="deck">
+        Inspector opens one URL, a local folder, or a small site in <strong>your own Chrome</strong>,
+        then writes a report that names each problem, says how it was found, and gives you a step to
+        check the fix. No account. No telemetry. No overall score.
+      </p>
+      <div class="hero-actions">
+        <a class="button primary" href="#start">Start it locally</a>
+        <a class="button ghost" href="#checks">See what one scan checks</a>
+      </div>
+      <p class="hero-note">Node 22.19+ and Google Chrome. Runs on loopback only.</p>
+    </section>
+
+    <section class="entry" id="checks">
+      <div class="rail"><p class="numeral" aria-hidden="true">01</p><h2>What a scan shows</h2></div>
+      <div class="body">
+        <p class="lead">Six categories, one run. Each finding carries evidence, a severity, a confidence, why it matters, how to fix it, and how to verify the fix.</p>
+        <div class="cards">
+          <article class="card">
+            <h3>Performance</h3>
+            <p>LCP, FCP, CLS, TTFB, load timing, long tasks, request count, transferred bytes, image/script/style/font makeup, render-blocking files and third-party origins.</p>
+            <p class="card-note">Lab numbers from one local Chrome run. Not field Core Web Vitals.</p>
+          </article>
+          <article class="card">
+            <h3>Accessibility</h3>
+            <p>axe-core 4.14 screens against WCAG 2.0, 2.1 and 2.2 A and AA rules, with the affected selectors, the rule reference and a manual-review prompt.</p>
+            <p class="card-note">A screen, not a conformance certificate.</p>
+          </article>
+          <article class="card">
+            <h3>SEO</h3>
+            <p>Title, meta description, canonical, robots meta, robots.txt, sitemap discovery, headings, structured data, Open Graph, internal link checks and redirects.</p>
+            <p class="card-note">Observations, not a promise that a page is indexed or ranks.</p>
+          </article>
+          <article class="card">
+            <h3>Security</h3>
+            <p>HTTPS, the TLS peer certificate when it is available, HSTS, CSP, <code>nosniff</code>, Referrer-Policy, Permissions-Policy, cookie attributes, mixed content and redirect direction.</p>
+            <p class="card-note">Configuration observations, not a penetration test.</p>
+          </article>
+          <article class="card">
+            <h3>Reliability</h3>
+            <p>Navigation errors, JavaScript exceptions, failed requests, HTTP errors, broken images, wrong MIME types, horizontal overflow and redirect chains.</p>
+            <p class="card-note">What the page actually did while it loaded.</p>
+          </article>
+          <article class="card">
+            <h3>Privacy</h3>
+            <p>Third-party origins, external scripts and fonts, third-party cookies and conservative tracking indicators, each with the origin that caused it.</p>
+            <p class="card-note">Indicators for review, not legal advice.</p>
+          </article>
+        </div>
+        <p class="aside-line">
+          A site crawl runs the same six categories page by page. It stays on one origin, reads
+          robots.txt and the sitemap, and stops at 25 pages and depth 2 unless you raise the limits
+          (100 pages and depth 10 at most). Pages it could not reach are listed as skipped, never as
+          passing.
+        </p>
+      </div>
+    </section>
+
+    <section class="entry" id="report">
+      <div class="rail"><p class="numeral" aria-hidden="true">02</p><h2>The report</h2></div>
+      <div class="body">
+        <figure class="shot">
+          <a class="shot-frame" href="assets/inspector-dashboard.png">
+            <img src="assets/inspector-dashboard.png" alt="The WebTimize Inspector dashboard after a scan: a summary of 14 findings by severity, a category list, a performance table with LCP, FCP, CLS, TTFB, long tasks and requests, and the first findings with severity chips, evidence and remediation." width="1440" height="1180" loading="lazy">
+          </a>
+          <figcaption>
+            A real run of the dashboard against the bundled test fixture, at 1440 px. The address is
+            loopback, so the transport findings are what a local HTTP test site is expected to show.
+            Numbers in the picture belong to that fixture, not to your site. Click for the full size.
+          </figcaption>
+        </figure>
+        <p>
+          The dashboard lists every finding in severity order, filters by severity and category, and
+          exports JSON or a standalone HTML report. The JSON is the one Inspector writes to disk, so a
+          CI job can read the same fields the page shows. Two scans can be compared: new findings,
+          findings that are gone, findings that persist, and pages that were not scanned in the later run.
+        </p>
+        <p class="aside-line">
+          Reports stay in the dashboard process for the session. Nothing is uploaded, and nothing is
+          written to a database.
+        </p>
+      </div>
+    </section>
+
+    <section class="entry" id="start">
+      <div class="rail"><p class="numeral" aria-hidden="true">03</p><h2>How to start</h2></div>
+      <div class="body">
+        <p class="lead">From a checkout, in two commands.</p>
+        <pre class="code"><code>npm install
+node bin/inspector.js dashboard</code></pre>
+        <p>
+          The dashboard prints a <code>http://127.0.0.1:…</code> address. Open it, paste a URL or
+          pick a local folder, and run the audit. The server binds to loopback only and stops when
+          you close it.
+        </p>
+        <p>A one-off scan without the dashboard works too:</p>
+        <pre class="code"><code>node bin/inspector.js scan https://example.com --json report.json --html report.html
+node bin/inspector.js crawl https://example.com --json site.json --max-pages 10</code></pre>
+        <p class="hint">
+          Needs Node 22.19+ and a locally installed Google Chrome. <code>playwright-core</code> starts
+          that Chrome; it does not download a second browser.
+        </p>
+      </div>
+    </section>
+
+    <section class="entry" id="limits">
+      <div class="rail"><p class="numeral" aria-hidden="true">04</p><h2>What it refuses to claim</h2></div>
+      <div class="body">
+        <p class="lead">A screening tool is only useful if it says where it stops.</p>
+        <ul class="marks">
+          <li>Performance numbers are synthetic lab observations from one local Chrome run. They are not field Core Web Vitals and do not represent the 75th percentile of real users.</li>
+          <li>Automated axe checks cannot establish WCAG 2.2 conformance. Keyboard, screen-reader and manual interaction checks remain your job.</li>
+          <li>A missing security header is a configuration observation. It is not proof of a vulnerability, and Inspector does not perform penetration testing.</li>
+          <li>SEO observations do not prove that a URL is indexed or that it will rank.</li>
+          <li>Only the installed Chrome and the viewports you choose are exercised. Firefox, Safari and physical devices are unverified.</li>
+          <li>There is no overall quality score. A single number would hide which check failed and why.</li>
+        </ul>
+        <p class="aside-line">
+          The same rules apply inside the tool: every finding keeps its evidence, its detection method
+          and a verification step, so you can disagree with it.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="colophon">
+    <div class="colophon-inner">
+      <img src="assets/webtimize-logo.webp" alt="" width="26" height="26">
+      <p class="colophon-line"><strong>WebTimize Inspector</strong> — local-first website auditing. MIT licence.</p>
+      <p class="colophon-line mono">No account · no telemetry · loopback only</p>
+    </div>
+  </footer>
+</body>
+</html>
