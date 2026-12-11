@@ -237,7 +237,21 @@ export async function startDashboard({ port = 4173 } = {}) {
         const id = decodeURIComponent(pathname.slice("/api/scans/".length));
         const job = jobs.get(id);
         if (!job) {
-          sendJson(response, 404, { error: "scan not found" });
+          // The previous-scans list carries report ids, which are not job ids. A finished report
+          // must still open from that list, so answer with its terminal job view instead of 404.
+          const saved = reports.get(id);
+          if (!saved) {
+            sendJson(response, 404, { error: "scan not found" });
+            return;
+          }
+          sendJson(response, 200, {
+            job: {
+              id: saved.scanId, status: "done", progress: 100, message: "Scan complete",
+              error: null, reportId: saved.scanId, startedAt: saved.startedAt,
+              kind: saved.crawl ? "crawl" : "scan", coverage: saved.crawl?.coverage || null
+            },
+            report: saved
+          });
           return;
         }
         sendJson(response, 200, { job: jobView(job), report: job.reportId ? reports.get(job.reportId) : null });
