@@ -228,6 +228,33 @@ test("CLI crawl writes a bounded site report", async () => {
   assert.match(await fs.readFile(html, "utf8"), /Site crawl/);
 });
 
+test("CLI crawl accepts --max-pages above 100 and rejects invalid or out-of-range crawl values", async () => {
+  const json = path.join(temp, "crawl-large.json");
+  const ok = await runCapturingExit([
+    "crawl", "--local-dir", path.join(root, "fixtures", "local-site"),
+    "--categories", "security", "--max-pages", "600", "--max-depth", "0",
+    "--json", json, "--quiet"
+  ]);
+  assert.equal(ok.code, 0, ok.stderr || ok.stdout);
+  const report = JSON.parse(await fs.readFile(json, "utf8"));
+  assert.equal(report.configuration.maxPages, 600);
+  assert.equal(report.crawl.coverage.maxPages, 600);
+  for (const [flag, value, pattern] of [
+    ["--max-pages", "abc", /--max-pages must be an integer between 1 and 1000, received "abc"/],
+    ["--max-pages", "0", /--max-pages must be between 1 and 1000, received 0/],
+    ["--max-pages", "1001", /--max-pages must be between 1 and 1000, received 1001/],
+    ["--max-depth", "99", /--max-depth must be between 0 and 10, received 99/],
+    ["--max-duration", "abc", /--max-duration must be an integer between 5000 and 900000, received "abc"/]
+  ]) {
+    const result = await runCapturingExit([
+      "crawl", "--local-dir", path.join(root, "fixtures", "local-site"),
+      "--categories", "security", flag, value, "--quiet"
+    ]);
+    assert.equal(result.code, 2, `${flag} ${value}: ${result.stderr || result.stdout}`);
+    assert.match(result.stderr, pattern);
+  }
+});
+
 test("CLI verify checks a real served manifest", async () => {
   const fsExtra = await import("node:fs");
   const crypto = await import("node:crypto");

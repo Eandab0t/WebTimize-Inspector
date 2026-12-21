@@ -3,7 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { createFixtureServer } from "../fixtures/site-server.js";
-import { crawlSite, mostCommonFindings, normalizeCrawlUrl, parseSitemap } from "../src/crawl/crawl.js";
+import { crawlOptions, crawlSite, MAX_CRAWL_PAGES, mostCommonFindings, normalizeCrawlUrl, parseSitemap } from "../src/crawl/crawl.js";
 import { createStaticServer } from "../src/core/local-server.js";
 import { RULE_GENERATION } from "../src/core/meta.js";
 import { fetchRobots, parseRobots, robotsAllows } from "../src/crawl/robots.js";
@@ -264,6 +264,23 @@ test("a crawl keeps query-differing resources as separate site findings", async 
     server.server.closeAllConnections();
     await server.close();
   }
+});
+
+test("crawl options accept 500+ pages and reject invalid or out-of-range values", () => {
+  assert.equal(MAX_CRAWL_PAGES, 1000);
+  assert.equal(crawlOptions({}).maxPages, 25);
+  assert.equal(crawlOptions({ maxPages: 600 }).maxPages, 600);
+  assert.equal(crawlOptions({ maxPages: "600" }).maxPages, 600);
+  assert.equal(crawlOptions({ maxPages: 1000 }).maxPages, 1000);
+  assert.throws(() => crawlOptions({ maxPages: 1001 }), /--max-pages must be between 1 and 1000, received 1001/);
+  assert.throws(() => crawlOptions({ maxPages: 0 }), /--max-pages must be between 1 and 1000, received 0/);
+  assert.throws(() => crawlOptions({ maxPages: "abc" }), /--max-pages must be an integer between 1 and 1000, received "abc"/);
+  assert.throws(() => crawlOptions({ maxDepth: 99 }), /--max-depth must be between 0 and 10, received 99/);
+  assert.throws(() => crawlOptions({ maxConcurrency: 9 }), /--max-concurrency must be between 1 and 4, received 9/);
+  assert.throws(() => crawlOptions({ maxDurationMs: 1 }), /--max-duration must be between 5000 and 900000, received 1/);
+  assert.throws(() => crawlOptions({ pagePacingMs: -5 }), /--page-pacing must be between 0 and 5000, received -5/);
+  assert.throws(() => crawlOptions({ maxTotalRequests: 0 }), /--total-requests must be between 1 and 100000, received 0/);
+  assert.throws(() => crawlOptions({ maxTotalBytes: 0 }), /--total-bytes must be between 65536 and 524288000, received 0/);
 });
 
 test("crawl page and depth limits are explicit, deterministic and not reported as passes", async () => {

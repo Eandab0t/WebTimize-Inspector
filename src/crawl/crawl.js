@@ -21,23 +21,34 @@ export const DEFAULT_CRAWL = {
   maxSitemapBytes: 1024 * 1024
 };
 
-function bounded(value, fallback, min, max) {
-  const number = Number(value);
-  return Math.max(min, Math.min(max, Number.isFinite(number) ? number : fallback));
+function integerOption(label, value, fallback, min, max) {
+  if (value === undefined) return fallback;
+  const number = typeof value === "number" ? value
+    : typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  const shown = typeof value === "string" ? JSON.stringify(value) : String(value);
+  if (!Number.isInteger(number)) {
+    throw new Error(`${label} must be an integer between ${min} and ${max}, received ${shown}`);
+  }
+  if (number < min || number > max) {
+    throw new Error(`${label} must be between ${min} and ${max}, received ${number}`);
+  }
+  return number;
 }
+
+export const MAX_CRAWL_PAGES = 1000;
 
 export function crawlOptions(input = {}) {
   return {
-    maxPages: bounded(input.maxPages, DEFAULT_CRAWL.maxPages, 1, 100),
-    maxDepth: bounded(input.maxDepth, DEFAULT_CRAWL.maxDepth, 0, 10),
-    maxConcurrency: bounded(input.maxConcurrency, DEFAULT_CRAWL.maxConcurrency, 1, 4),
-    pagePacingMs: bounded(input.pagePacingMs, DEFAULT_CRAWL.pagePacingMs, 0, 5_000),
-    maxDurationMs: bounded(input.maxDurationMs, DEFAULT_CRAWL.maxDurationMs, 5_000, 15 * 60_000),
-    maxTotalRequests: bounded(input.maxTotalRequests, DEFAULT_CRAWL.maxTotalRequests, 1, 100_000),
-    maxTotalBytes: bounded(input.maxTotalBytes, DEFAULT_CRAWL.maxTotalBytes, 64 * 1024, 500 * 1024 * 1024),
-    maxSitemapFiles: bounded(input.maxSitemapFiles, DEFAULT_CRAWL.maxSitemapFiles, 1, 20),
-    maxSitemapUrls: bounded(input.maxSitemapUrls, DEFAULT_CRAWL.maxSitemapUrls, 1, 5_000),
-    maxSitemapBytes: bounded(input.maxSitemapBytes, DEFAULT_CRAWL.maxSitemapBytes, 64 * 1024, 5 * 1024 * 1024)
+    maxPages: integerOption("--max-pages", input.maxPages, DEFAULT_CRAWL.maxPages, 1, MAX_CRAWL_PAGES),
+    maxDepth: integerOption("--max-depth", input.maxDepth, DEFAULT_CRAWL.maxDepth, 0, 10),
+    maxConcurrency: integerOption("--max-concurrency", input.maxConcurrency, DEFAULT_CRAWL.maxConcurrency, 1, 4),
+    pagePacingMs: integerOption("--page-pacing", input.pagePacingMs, DEFAULT_CRAWL.pagePacingMs, 0, 5_000),
+    maxDurationMs: integerOption("--max-duration", input.maxDurationMs, DEFAULT_CRAWL.maxDurationMs, 5_000, 15 * 60_000),
+    maxTotalRequests: integerOption("--total-requests", input.maxTotalRequests, DEFAULT_CRAWL.maxTotalRequests, 1, 100_000),
+    maxTotalBytes: integerOption("--total-bytes", input.maxTotalBytes, DEFAULT_CRAWL.maxTotalBytes, 64 * 1024, 500 * 1024 * 1024),
+    maxSitemapFiles: integerOption("maxSitemapFiles", input.maxSitemapFiles, DEFAULT_CRAWL.maxSitemapFiles, 1, 20),
+    maxSitemapUrls: integerOption("maxSitemapUrls", input.maxSitemapUrls, DEFAULT_CRAWL.maxSitemapUrls, 1, 5_000),
+    maxSitemapBytes: integerOption("maxSitemapBytes", input.maxSitemapBytes, DEFAULT_CRAWL.maxSitemapBytes, 64 * 1024, 5 * 1024 * 1024)
   };
 }
 
