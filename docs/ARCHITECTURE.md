@@ -90,7 +90,8 @@ engine, not a second implementation.
   runs less stateful. This can differ from normal browsing and is a documented limitation.
 - The dashboard permits one active scan at a time and rejects an overlap with HTTP 429.
 - Crawl defaults: 25 pages, depth 2, 2 concurrent navigations, 120 s, 2,000 requests, 50 MiB, 500
-  sitemap URLs and 250 ms page-start pacing. Values are clamped in `crawlOptions`.
+  sitemap URLs and 250 ms page-start pacing. Values are validated in `crawlOptions`;
+  invalid or out-of-range values are rejected with an error instead of being silently changed.
 - The temporary local project server binds to `127.0.0.1` on an ephemeral port and is closed in a
   `finally` path.
 

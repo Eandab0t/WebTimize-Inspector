@@ -35,7 +35,7 @@ Scan options:
   --quiet                   print only errors
 
 Crawl options:
-  --max-pages <n>           default 25 (maximum 100)
+  --max-pages <n>           default 25 (maximum 1000; invalid values are rejected)
   --max-depth <n>           default 2 (maximum 10)
   --max-concurrency <n>     default 2 (maximum 4)
   --page-pacing <ms>        delay between page starts, default 250

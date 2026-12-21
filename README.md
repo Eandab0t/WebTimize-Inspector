@@ -127,7 +127,7 @@ Common scan options:
 Crawl options:
 
 ```text
---max-pages 25            maximum 100
+--max-pages 25            maximum 1000; invalid or out-of-range values are rejected
 --max-depth 2             maximum 10
 --max-concurrency 2       maximum 4
 --max-duration 120000     total milliseconds
