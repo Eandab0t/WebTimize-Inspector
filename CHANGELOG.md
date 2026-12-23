@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Scope-refused comparison showed zero diff counts**: a site crawl compared with a single-page
+  scan returned `incomparable: true`, but the CLI still printed `New: 0  Absent: 0  Persistent: n`,
+  the HTML report and dashboard still printed their diff sections, and the JSON carried a partial
+  `persistent` list. A refused comparison now has empty `added`/`resolved`/`persistent` lists, the
+  CLI prints only the reason (exit `0`), and the HTML report and dashboard show only the refusal.
+- **Accessibility severity wording**: a `critical` axe violation is mapped to Inspector severity
+  `high`, but its description said "Axe reported this as critical" next to the HIGH pill. The
+  description now reads `Axe impact: critical (reported as high in this report)` so the two agree.
+
 ## 1.0.0 — 2026-12-07
 
 ### Added
