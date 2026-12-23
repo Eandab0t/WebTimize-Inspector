@@ -82,13 +82,14 @@ export function accessibilityAudit({ browser, url }) {
   );
 
   for (const violation of violations.values()) {
+    const severity = severityFor(violation.impact);
     for (const node of violation.nodes) {
       findings.push(createFinding({
         ruleId: violation.id,
         category: "accessibility",
         title: violation.help,
-        description: `${violation.description} Axe reported this as ${violation.impact || "unrated"}; ${violation.nodeCount} node(s) matched in the run.`,
-        severity: severityFor(violation.impact),
+        description: `${violation.description} Axe impact: ${violation.impact || "unrated"} (reported as ${severity} in this report); ${violation.nodeCount} node(s) matched in the run.`,
+        severity,
         confidence: "high",
         evidence: `${node.target?.join(" ") || "unknown target"}\n${node.html || ""}\n${node.failureSummary || ""}`.trim(),
         url,

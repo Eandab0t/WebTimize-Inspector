@@ -46,8 +46,8 @@ Crawl options:
 Compare options:
   --fail-on added           exit 3 when the reports share a scope and new findings appeared (CI gate)
 
-Exit codes: 0 complete/partial scan, 2 invalid input, 3 failed scan or failed compare gate,
-4 comparison refused because the reports come from different rule generations.
+Exit codes: 0 complete/partial scan or scope-refused compare, 2 invalid input, 3 failed scan or
+failed compare gate, 4 comparison refused because the reports come from different rule generations.
 Reports are local. No account, API key or upload is required.
 `;
 
@@ -137,6 +137,12 @@ async function compareCommand(argv) {
     // returning 0 would let a pipeline read the refusal as a clean comparison.
     console.log(comparison.reason);
     return 4;
+  }
+  if (comparison.incomparable) {
+    // A mixed crawl/single-page pair has no valid diff either. Print only the refusal so zero
+    // counts cannot be read as a clean result; a scope mismatch is not a regression gate failure.
+    console.log(comparison.reason);
+    return 0;
   }
   console.log(`New: ${comparison.added.length}  Absent: ${comparison.resolved.length}  Persistent: ${comparison.persistent.length}`);
   for (const finding of comparison.added) console.log(`  + [${finding.severity}] ${finding.title} (${finding.ruleId})`);
