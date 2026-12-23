@@ -428,6 +428,11 @@ $("#compare").addEventListener("click", async () => {
   }
   try {
     const result = await api(`/api/compare?before=${encodeURIComponent(before)}&after=${encodeURIComponent(after)}`);
+    if (result.incomparable) {
+      // Refused comparisons (different rule generations or mixed scopes) have no valid diff.
+      container.append(el("p", "caveat", result.caveat));
+      return;
+    }
     container.append(el("h3", "", `${result.added.length} new · ${result.resolved.length} absent · ${result.persistent.length} persistent`));
     container.append(el("p", "caveat", result.caveat));
     for (const [label, items] of [["New", result.added], ["Absent", result.resolved]]) {

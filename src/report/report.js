@@ -287,7 +287,7 @@ export function compareReports(before, after) {
       after: { scanId: after.scanId, target: after.target?.requestedUrl, startedAt: after.startedAt, total: after.findings.length },
       added: [],
       resolved: [],
-      persistent: after.findings.filter((finding) => beforeIds.has(finding.id)),
+      persistent: [],
       incomparable: true,
       reason,
       metricDelta: {},
@@ -339,9 +339,10 @@ export function renderComparisonHtml(comparison) {
   const list = (findings) => findings.length
     ? `<ul>${findings.map((finding) => `<li><span class="pill">${escapeHtml(finding.severity)}</span> ${escapeHtml(finding.title)} <code>${escapeHtml(finding.ruleId)}</code></li>`).join("")}</ul>`
     : "<p>None.</p>";
-  // A refused pair has no valid diff, so the document shows the refusal instead of zeroed
-  // resolved/added sections that could be read as a clean result.
-  const sections = comparison.generationMismatch
+  // A refused pair (different rule generations or mixed crawl/single-page scopes) has no valid
+  // diff, so the document shows the refusal instead of zeroed sections that could be read as a
+  // clean result.
+  const sections = comparison.incomparable
     ? `<p class="caveat"><strong>Comparison refused.</strong> ${escapeHtml(comparison.reason)}</p>`
     : `<p class="caveat">${escapeHtml(comparison.caveat)}</p>
 <h2>New findings (${comparison.added.length})</h2>${list(comparison.added)}
