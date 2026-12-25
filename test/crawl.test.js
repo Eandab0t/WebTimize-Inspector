@@ -152,6 +152,12 @@ test("URL normalization keeps query identity while removing fragments and defaul
   assert.equal(normalizeCrawlUrl("mailto:a@example.com", "https://example.com/"), null);
 });
 
+test("URL normalization rejects embedded credentials and port 0", () => {
+  assert.equal(normalizeCrawlUrl("https://user:pass@example.com/a"), null);
+  assert.equal(normalizeCrawlUrl("https://user@example.com/a"), null);
+  assert.equal(normalizeCrawlUrl("https://example.com:0/a"), null);
+});
+
 test("robots 4xx allows crawling, 5xx and network failures disallow it, and redirects are followed", async () => {
   let robotsStatus = 404;
   let redirect = false;
